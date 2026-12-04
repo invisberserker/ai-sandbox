@@ -65,21 +65,27 @@
 http://host.docker.internal:4000, http://{$DOCKER_GATEWAY}:4000, http://127.0.0.1:4000 {
 	bind {$DOCKER_GATEWAY} 127.0.0.1
 	# --- OpenCode Go (primary) ---------------------------------------------------
-	# One upstream for every Go model and API family. The sandbox config sets
-	# OPENCODE_API_KEY to a dummy; this line replaces it.
+	# One upstream for every Go model and API family. Consumers:
+	#   opencode flavor  catalog `opencode-go` provider endpoint-overridden to
+	#                    /opencode-go/inference/go/v1 (dummy OPENCODE_API_KEY)
+	#   dsh web profile  catalog `opencode-go` route whose pi-ai base URLs are
+	#                    rewritten to this route at image build (dummy
+	#                    OPENCODE_API_KEY)
 	handle_path /opencode-go/* {
 		reverse_proxy https://opencode.ai {
 			header_up Host opencode.ai
 			header_up Authorization "Bearer {env.REAL_OPENCODE_API_KEY}"
-			# The CLI mirrors the DUMMY into x-goog-api-key on Gemini-family
-			# requests (observed live; @ai-sdk/google behavior). Upstream
-			# authenticates by Authorization for every family — verified:
-			# a Gemini request succeeded with the dummy still attached.
-			# Drop it rather than swap: a value-setting header_up would add
-			# the header to requests that never sent one. If the echo test
-			# ever shows a NEW family key header, add a matching
+			# Family requests mirror the DUMMY into their own key header:
+			# x-goog-api-key on Gemini (@ai-sdk/google behavior, observed
+			# live) and x-api-key on Anthropic (pi-ai's Anthropic SDK, dsh
+			# flavor). Upstream authenticates by Authorization for every
+			# family — this route only ever injects that header — so drop
+			# the mirrors rather than swap them. A value-setting header_up
+			# would add the header to requests that never sent one. If the
+			# echo test ever shows a NEW family key header, add a matching
 			# header_up - line here.
 			header_up -x-goog-api-key
+			header_up -x-api-key
 		}
 	}
 

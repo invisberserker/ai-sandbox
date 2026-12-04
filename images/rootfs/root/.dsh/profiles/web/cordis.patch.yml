@@ -14,17 +14,26 @@
 # the volume. If you change this file in the repo, existing projects keep
 # their old copy — delete the project's dsh-home volume to re-seed.
 #
-# The provider speaks OpenAI Chat Completions to the credential gateway:
-#   sandbox -> http://host.docker.internal:4000/deepseek/v1
-#   gateway -> https://api.deepseek.com/v1/chat/completions
-# DEEPSEEK_API_KEY is a format-valid dummy in compose; the gateway swaps in
-# REAL_DEEPSEEK_API_KEY in transit. No real key enters the sandbox.
+# Both providers reach their upstream through the credential gateway, which
+# owns the real keys:
+#   deepseek-gateway  http://host.docker.internal:4000/deepseek/v1
+#                     -> https://api.deepseek.com/v1/chat/completions
+#   opencode-go       http://host.docker.internal:4000/opencode-go/...
+#                     -> https://opencode.ai/inference/go/...
+# DEEPSEEK_API_KEY and OPENCODE_API_KEY are format-valid dummies in
+# compose; the gateway swaps in REAL_DEEPSEEK_API_KEY / REAL_OPENCODE_API_KEY
+# in transit. No real key enters the sandbox.
 #
-# Model ids move: deepseek-chat / deepseek-reasoner were RETIRED upstream
-# on 2026-07-24; the current official API ids are deepseek-flash and
-# deepseek-v4-pro. Use Settings -> Models -> Fetch available models to
-# refresh, or add the current ids under DeepSeek's API docs. The list below
-# is a starting point for the first boot.
+# Model ids move: deepseek-chat / deepseek-reasoner were RETIRED upstream on
+# 2026-07-24; the current official API ids are deepseek-flash and
+# deepseek-v4-pro. deepseek-gateway is a hand-declared route, so Settings ->
+# Models -> Fetch available models interrogates its live /models listing.
+# opencode-go is an installed-CATALOG route: its model list, per-model
+# protocols, capacities and reasoning levels come from the pi-ai package
+# baked into this image (the Dockerfile repoints that catalog's base URLs at
+# /opencode-go), and Fetch answers from that same catalog with no network
+# call. A rebuild is what refreshes it — do not adopt the fetched list into
+# this file, or it freezes again and needs hand-maintenance.
 # =============================================================================
 
 - id: llm-pi-ai
@@ -47,6 +56,15 @@
             name: DeepSeek Flash
           - id: deepseek-v4-pro
             name: DeepSeek V4 Pro
+
+      # OpenCode Go — installed-catalog route through the gateway. apiKeyEnv
+      # names the compose dummy; the gateway injects the real key. No `models:`
+      # list on purpose (see the header note): the pi-ai catalog defines the
+      # served models. Do not paste a real key for this route in Settings — it
+      # would be stored on this project's dsh-home volume instead of the VM.
+      opencode-go:
+        displayName: OpenCode Go (sandbox gateway)
+        apiKeyEnv: OPENCODE_API_KEY
 
 - id: agent-default-model
   config:

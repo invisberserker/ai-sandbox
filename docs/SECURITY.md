@@ -41,7 +41,7 @@ OpenCode TUI / DSH web (sandbox)              VM root namespace
 | Flavor | What the sandbox holds | Gateway route | Upstream |
 | --- | --- | --- | --- |
 | opencode | `OPENCODE_API_KEY=oc_sk_sandbox_dummy`, `DEEPSEEK_API_KEY=sk-deepseek-sandbox-dummy`; baked `opencode.json` endpoint-overrides the catalog `opencode-go` provider to `/opencode-go/inference/go/v1` and the catalog `deepseek` provider to `/deepseek/v1` | `/opencode-go`, `/deepseek` | OpenCode Console (`https://opencode.ai/inference/go/v1`); DeepSeek official (`https://api.deepseek.com`) |
-| deepseek | `DEEPSEEK_API_KEY=sk-deepseek-sandbox-dummy`; baked DSH profile base URL `/deepseek/v1` | `/deepseek` | `https://api.deepseek.com` |
+| deepseek | `DEEPSEEK_API_KEY=sk-deepseek-sandbox-dummy`, `OPENCODE_API_KEY=oc_sk_sandbox_dummy`; baked DSH profile routes the DeepSeek custom provider at `/deepseek/v1` and the catalog `opencode-go` provider at `/opencode-go/...` (pi-ai base URLs rewritten at image build) | `/deepseek`, `/opencode-go` | `https://api.deepseek.com`; OpenCode Console (`https://opencode.ai/inference/go/v1`) |
 | whiteboard (`-clean`) / ad-hoc | `OPENAI_API_KEY=sk-deepseek-sandbox-dummy` | `/deepseek` | DeepSeek official |
 
 Properties (for gateway-routed providers):

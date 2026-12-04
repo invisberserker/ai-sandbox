@@ -149,13 +149,14 @@ payloads — those stay with the harness and the upstream.
 
 Two active routes, one per upstream:
 
-- `/opencode-go/*` → `https://opencode.ai`. The OpenCode TUI owns the
-  per-model protocol choice; its native base is
-  `https://opencode.ai/inference/go/v1`, so every API family
+- `/opencode-go/*` → `https://opencode.ai`. Each harness owns the
+  per-model protocol choice; the origin serves every API family
   (`/v1/chat/completions`, `/v1/responses`, `/v1/messages`,
-  `/v1/models/<id>:…`) converges on
-  one origin and one Caddy block. Adding a Go model requires no gateway
-  change.
+  `/v1/models/<id>:…`) through one Caddy block, so adding a Go model
+  requires no gateway change. The OpenCode TUI points its catalog
+  `opencode-go` provider at `/opencode-go/inference/go/v1`; the dsh web
+  flavor reuses pi-ai's catalog provider, whose absolute base URLs the
+  image build rewrites onto the same route.
 - `/deepseek/*` → `https://api.deepseek.com`. One route per upstream, not
   per harness: the DeepSeek Harness web flavor's OpenAI-compatible
   custom provider rides it, and so does the OpenCode flavor's baked

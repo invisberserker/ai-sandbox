@@ -58,7 +58,7 @@ docker) — two carry an agent CLI, one carries none:
 | Flavor | Suffix | Agent | Default provider (via gateway) |
 | --- | --- | --- | --- |
 | `ai-opencode` | — | OpenCode TUI | DeepSeek official (baked default); OpenCode Go available |
-| `ai-deepseek` | `-dsh` | DeepSeek Harness (dsh) web UI | DeepSeek official API |
+| `ai-deepseek` | `-dsh` | DeepSeek Harness (dsh) web UI | DeepSeek official API; OpenCode Go available (catalog route) |
 | `ai-whiteboard` | `-clean` | — none — | any, ad-hoc (npx/uv/curl whatever the task needs) |
 
 DeepSeek official is the baked default for `ai-opencode`: the config
@@ -66,7 +66,10 @@ endpoint-overrides the catalog `deepseek` provider onto the same
 `/deepseek` route the dsh flavor uses. OpenCode Go is wired the same way
 via `/opencode-go`; pick either in `/models`, and the gateway swaps the
 dummy for your real key in transit (no second route, no key in the
-sandbox).
+sandbox). The dsh flavor gets the same treatment through its web profile:
+its catalog `opencode-go` route rides `/opencode-go` (the image build
+rewrites pi-ai's absolute base URLs onto it), so OpenCode Go is
+selectable in DSH too while the sandbox holds only dummies.
 
 **Flavors are per-invocation, not per-project**: the flavor is a suffix
 on the project name — `just up proj-alpha` runs the OpenCode sandbox,

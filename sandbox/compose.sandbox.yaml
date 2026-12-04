@@ -77,13 +77,17 @@ services:
       #                     + DeepSeek official via /deepseek (the baked
       #                       opencode.json overrides the catalog provider)
       #   dsh flavor      → DeepSeek official via /deepseek
+      #                     + OpenCode Go via /opencode-go (catalog route;
+      #                       the image build repoints pi-ai's base URLs)
       # Ad-hoc OpenAI-compatible tools use the two OPENAI_* vars below; a
       # project can retarget them to another gateway route via its .ai.env
       # (template: sandbox/ai.env.example) — dummy stays, route changes.
       # ---------------------------------------------------------------
       # OpenCode Go key — ONE canonical name, matching the upstream/pi-ai
-      # convention. OpenCode v2 reads it via the provider's standard env vars
-      # (the baked v2 config holds no key material).
+      # convention, shared by both flavors: OpenCode v2 reads it via the
+      # provider's standard env vars (the baked v2 config holds no key
+      # material), and the dsh web profile's catalog route names it through
+      # apiKeyEnv. The gateway swaps the dummy for the real key.
       - OPENCODE_API_KEY=oc_sk_sandbox_dummy
       # DeepSeek official key. Two baked consumers, both gateway-routed:
       # the dsh web profile (via apiKeyEnv) and the opencode flavor's

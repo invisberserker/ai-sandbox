@@ -121,6 +121,23 @@ if image_exists ai-deepseek:latest; then
   else
     bad "ai-deepseek : baked dsh web profile missing"
   fi
+  # OpenCode Go is a catalog route: the image must rewrite pi-ai's absolute
+  # base URLs onto /opencode-go, and the baked profile must name only the
+  # compose dummy (no models list, no pasted key).
+  if docker run --rm --entrypoint bash ai-deepseek:latest -c '
+       set -e
+       profile="$DSH_HOME/profiles/web/cordis.patch.yml"
+       grep -q "opencode-go:" "$profile"
+       grep -q "apiKeyEnv: OPENCODE_API_KEY" "$profile"
+       catalog="$(find "$(npm root -g)" -path "*/@earendil-works/pi-ai/dist/providers/data/opencode-go.json" -print -quit)"
+       test -n "$catalog" && test -f "$catalog"
+       if grep -q "\"baseUrl\":\"https://opencode.ai/inference/go/" "$catalog"; then exit 1; fi
+       grep -q "\"baseUrl\":\"http://host.docker.internal:4000/opencode-go/inference/go/" "$catalog"
+     ' >/dev/null 2>&1; then
+    ok "ai-deepseek : opencode-go routed via gateway (pi-ai base URLs rewritten)"
+  else
+    bad "ai-deepseek : opencode-go gateway routing (Dockerfile rewrite / baked profile)"
+  fi
 fi
 check_tool "shared: node"                    ai-opencode:latest  node  --version
 check_tool "shared: tsc (typescript)"        ai-opencode:latest  tsc   --version

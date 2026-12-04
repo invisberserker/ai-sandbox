@@ -300,10 +300,14 @@ COPY rootfs/root/.config/opencode/opencode.json /root/.config/opencode/opencode.
 # (sandbox/compose.dsh.yaml + `just up <project>-dsh`).
 #
 # Provider wiring is baked into the web profile and points at the gateway:
-#   http://host.docker.internal:4000/deepseek/v1
-# The sandbox holds only DEEPSEEK_API_KEY=sk-deepseek-sandbox-dummy; the
-# gateway swaps it for REAL_DEEPSEEK_API_KEY in transit. The DSH config uses
-# the generic pi-ai OpenAI-compatible adapter, with DeepSeek compat switches.
+#   deepseek-gateway  http://host.docker.internal:4000/deepseek/v1
+#   opencode-go       http://host.docker.internal:4000/opencode-go/...  (catalog)
+# The sandbox holds only DEEPSEEK_API_KEY / OPENCODE_API_KEY dummies; the
+# gateway swaps them for REAL_DEEPSEEK_API_KEY / REAL_OPENCODE_API_KEY in
+# transit. DeepSeek is a hand-declared OpenAI-compatible provider with its
+# compat switches. OpenCode Go reuses pi-ai's own catalog provider (per-model
+# native protocols, compat and reasoning), so its absolute base URLs are
+# repointed at the gateway below instead of restated in the profile.
 #
 # /root/.dsh is a named volume at runtime (compose.dsh.yaml): Docker seeds a
 # fresh flavor volume from the image content on first mount; later edits persist.
@@ -313,6 +317,27 @@ ENV DSH_HOME=/root/.dsh
 RUN npm install -g --no-fund --no-audit "@deepseek-ai/dsh@${DSH_VERSION}" \
  && npm cache clean --force \
  && dsh --version
+# pi-ai's opencode-go catalog carries absolute upstream base URLs, and DSH has
+# no per-model baseURL override (a route-level one would force a single wire
+# protocol on every model). Repoint the catalog at the gateway's /opencode-go
+# route instead: the profile then reuses pi-ai's own catalog provider
+# unchanged, every model keeps its native protocol (OpenAI Chat/Responses,
+# Anthropic, Gemini), and the sandbox never needs a real key. The assertions
+# make a pi-ai layout change fail this build loudly instead of silently
+# reaching opencode.ai with the dummy.
+RUN set -eux; \
+    found=0; \
+    for catalog in $(find "$(npm root -g)" -path '*/@earendil-works/pi-ai/dist/providers/data/opencode-go.json' -print); do \
+      found=1; \
+      test -f "$catalog"; \
+      sed -i 's#"baseUrl":"https://opencode.ai/inference/go/#"baseUrl":"http://host.docker.internal:4000/opencode-go/inference/go/#g' "$catalog"; \
+      if grep -q '"baseUrl":"https://opencode.ai/inference/go/' "$catalog"; then \
+        echo "llm-pi-ai: opencode-go catalog still points at opencode.ai: $catalog" >&2; exit 1; \
+      fi; \
+      grep -q '"baseUrl":"http://host.docker.internal:4000/opencode-go/inference/go/' "$catalog"; \
+      node -e 'const fs = require("node:fs"); const j = JSON.parse(fs.readFileSync(process.argv[1], "utf8")); const bad = Object.values(j).flatMap(m => Object.values(m)).filter(m => m && typeof m === "object" && (!m.baseUrl || !m.baseUrl.startsWith("http://host.docker.internal:4000/opencode-go/inference/go/"))); if (bad.length) { console.error("llm-pi-ai: opencode-go catalog entries not routed via the gateway: " + bad.map(m => m.id).join(", ")); process.exit(1) }' "$catalog"; \
+    done; \
+    test "$found" = 1
 COPY rootfs/root/.dsh/profiles/web/cordis.patch.yml /root/.dsh/profiles/web/cordis.patch.yml
 COPY --chmod=0755 rootfs/usr/local/bin/dsh-web /usr/local/bin/dsh-web
 # The entrypoint still supervises the inner dockerd; this CMD runs DSH as

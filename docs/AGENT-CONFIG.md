@@ -21,11 +21,13 @@ real keys live in the sandbox.
 
 The path after the route prefix is forwarded unchanged. That is why one
 `/opencode-go` route covers every OpenCode Go model and every API family
-(OpenAI Chat, OpenAI Responses, Anthropic Messages, Gemini): the TUI owns
-the protocol choice; Console owns the translation. For the same reason —
-one route per **upstream**, not per harness — a single `/deepseek` route
-serves both consumers: the dsh web profile and the OpenCode flavor's
-catalog `deepseek` override.
+(OpenAI Chat, OpenAI Responses, Anthropic Messages, Gemini): each harness
+owns the protocol choice; Console owns the translation. For the same
+reason — one route per **upstream**, not per harness — each route serves
+both consumers: `/opencode-go` carries the OpenCode TUI and the dsh web
+profile's catalog `opencode-go` route (whose pi-ai base URLs the image
+build repoints onto this route), and a single `/deepseek` route serves the
+dsh web profile and the OpenCode flavor's catalog `deepseek` override.
 
 A nested container started by the sandbox's inner Docker cannot rely on
 `host.docker.internal`: the name only resolves if the inner daemon adds it
@@ -70,8 +72,8 @@ URL is pointed at the gateway. The credential comes from the provider's
 standard environment variable — compose sets `OPENCODE_API_KEY` plus
 `DEEPSEEK_API_KEY` to dummies, so the env connections are active with no
 key material in the config file. `OPENCODE_API_KEY` is the one canonical
-name for both Console plans (pay-as-you-go and Go share the workspace key);
-the old `OPENCODE_GO_API_KEY` alias was removed.
+name for both harnesses and both Console plans (pay-as-you-go and Go share
+the workspace key); the old `OPENCODE_GO_API_KEY` alias was removed.
 
 Use `/models` in the TUI to pick any Go model — or any catalog DeepSeek
 model, which rides the `/deepseek` route (below).
@@ -235,8 +237,9 @@ The baked web profile is
 `/root/.dsh/profiles/web/cordis.patch.yml` (on the `dsh-home` volume after
 first mount). “Cordis” is the plugin framework DSH is built on; a profile
 is a stack of Cordis patch layers, and `cordis.patch.yml` is the fixed
-user-layer filename chosen by DSH, not by this repo. It defines an
-OpenAI-compatible custom provider:
+user-layer filename chosen by DSH, not by this repo. It defines two
+providers — a hand-declared OpenAI-compatible route and the installed
+catalog's OpenCode Go route:
 
 ```yaml
 - id: llm-pi-ai
@@ -256,19 +259,47 @@ OpenAI-compatible custom provider:
             name: DeepSeek Flash
           - id: deepseek-v4-pro
             name: DeepSeek V4 Pro
+      opencode-go:
+        displayName: OpenCode Go (sandbox gateway)
+        apiKeyEnv: OPENCODE_API_KEY
 - id: agent-default-model
   config:
     provider: deepseek-gateway
     model: deepseek-flash
 ```
 
-`DEEPSEEK_API_KEY` is a dummy set by compose; the gateway swaps it for
-`REAL_DEEPSEEK_API_KEY`. The current official API model ids are
+`DEEPSEEK_API_KEY` and `OPENCODE_API_KEY` are dummies set by compose;
+the gateway swaps them for `REAL_DEEPSEEK_API_KEY` / `REAL_OPENCODE_API_KEY`
+in transit. The DeepSeek route is a hand-declared custom provider, so its
+model list is written here: the current official API ids are
 `deepseek-flash` and `deepseek-v4-pro` — the legacy
 `deepseek-chat`/`deepseek-reasoner` names were retired upstream on
-2026-07-24. In **Settings → Models**, use **Fetch available models** to
-refresh the list, or add the current ids by hand. The `compat` switches
-are DeepSeek API compatibility settings, not gateway logic.
+2026-07-24. **Fetch available models** interrogates its live
+`/deepseek/v1/models` listing, and the `compat` switches are DeepSeek API
+compatibility settings, not gateway logic.
+
+`opencode-go` is different on purpose: it is the **installed catalog's**
+provider, listed by id only. Its model list, per-model wire protocols,
+capacities and reasoning levels all come from the pi-ai package shipped in
+the image, and the Dockerfile rewrites that catalog's absolute
+`https://opencode.ai/...` base URLs onto the `/opencode-go` gateway route
+at build time — DSH has no per-model `baseURL` override, and a route-level
+one would force a single protocol on every model. That is what keeps all
+four native API families working while the sandbox still holds no real
+key. Never paste a real key for this route in Settings: it would be stored
+on the dsh-home volume instead of the VM gateway.
+
+Consequently **Fetch available models is not live for `opencode-go`**: DSH
+answers a catalog provider from the installed catalog with no network call
+(its own provider guide documents this). The list refreshes on **image
+rebuild**, because the Dockerfile installs dsh without a lockfile and
+`@earendil-works/pi-ai` resolves through a caret range. Do not adopt a
+fetched list into `cordis.patch.yml` — an explicit `models:` list freezes
+the catalog, and later pi-ai id churn makes it fail resolution. A project
+whose dsh-home volume was seeded before this route existed keeps the old
+profile patch: purge it (`just purge <project>-dsh`) or hand-edit the patch
+to pick the route up — and a profile from before the key-name cleanup names
+`OPENCODE_GO_API_KEY`, so change that to `OPENCODE_API_KEY` too.
 
 The workspace directory to select in the DSH UI is `/workspace`, the
 project directory on the Mac bind-mounted into the sandbox.
