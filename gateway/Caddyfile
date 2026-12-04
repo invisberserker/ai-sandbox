@@ -66,8 +66,7 @@ http://host.docker.internal:4000, http://{$DOCKER_GATEWAY}:4000, http://127.0.0.
 	bind {$DOCKER_GATEWAY} 127.0.0.1
 	# --- OpenCode Go (primary) ---------------------------------------------------
 	# One upstream for every Go model and API family. The sandbox config sets
-	# OPENCODE_API_KEY (and the OPENCODE_GO_API_KEY alias) to a dummy; this
-	# line replaces it.
+	# OPENCODE_API_KEY to a dummy; this line replaces it.
 	handle_path /opencode-go/* {
 		reverse_proxy https://opencode.ai {
 			header_up Host opencode.ai

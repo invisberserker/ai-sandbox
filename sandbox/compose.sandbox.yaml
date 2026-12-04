@@ -81,10 +81,10 @@ services:
       # project can retarget them to another gateway route via its .ai.env
       # (template: sandbox/ai.env.example) — dummy stays, route changes.
       # ---------------------------------------------------------------
-      # OpenCode Go subscription key (OpenCode v2 reads it via the provider's
-      # standard env vars — the baked v2 config holds no key material).
+      # OpenCode Go key — ONE canonical name, matching the upstream/pi-ai
+      # convention. OpenCode v2 reads it via the provider's standard env vars
+      # (the baked v2 config holds no key material).
       - OPENCODE_API_KEY=oc_sk_sandbox_dummy
-      - OPENCODE_GO_API_KEY=oc_sk_sandbox_dummy
       # DeepSeek official key. Two baked consumers, both gateway-routed:
       # the dsh web profile (via apiKeyEnv) and the opencode flavor's
       # catalog `deepseek` provider (its endpoint override points it at

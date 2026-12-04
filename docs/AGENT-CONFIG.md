@@ -67,9 +67,11 @@ configs:
 That is the "endpoint override" pattern from the v2 providers docs: each
 catalog provider keeps its package, models and connection; only its base
 URL is pointed at the gateway. The credential comes from the provider's
-standard environment variable — compose sets `OPENCODE_API_KEY` (and the
-`OPENCODE_GO_API_KEY` alias) plus `DEEPSEEK_API_KEY` to dummies, so the
-env connections are active with no key material in the config file.
+standard environment variable — compose sets `OPENCODE_API_KEY` plus
+`DEEPSEEK_API_KEY` to dummies, so the env connections are active with no
+key material in the config file. `OPENCODE_API_KEY` is the one canonical
+name for both Console plans (pay-as-you-go and Go share the workspace key);
+the old `OPENCODE_GO_API_KEY` alias was removed.
 
 Use `/models` in the TUI to pick any Go model — or any catalog DeepSeek
 model, which rides the `/deepseek` route (below).
