@@ -145,8 +145,10 @@ fi
 if image_exists ai-chamber:latest; then
   # The chamber flavor must seed the home-config volume with the SAME
   # gateway-wired OpenCode config as the opencode flavor (its bundled
-  # engine reads the user config the same way), with update checks off
-  # and no key material of its own (dummies arrive via compose env).
+  # engine reads the user config the same way), with update checks off,
+  # the dummy-key phantom providers disabled (openai = OpenAI,
+  # opencode = OpenCode Zen; both auto-load from the compose dummies
+  # otherwise), and no key material of its own.
   if docker run --rm --entrypoint bash ai-chamber:latest -c '
        node -e "
          const fs = require(\"node:fs\");
@@ -155,11 +157,13 @@ if image_exists ai-chamber:latest; then
          const urls = Object.values(c.providers).map(p => p.settings.baseURL);
          if (urls.length < 2 || !urls.every(u => u.startsWith(\"http://host.docker.internal:4000/\"))) process.exit(1);
          if (JSON.stringify(c).match(/(oc_sk_|sk-deepseek)/)) process.exit(1);
+         const d = c.disabled_providers || [];
+         if (!d.includes(\"openai\") || !d.includes(\"opencode\")) process.exit(1);
        "
      ' >/dev/null 2>&1; then
-    ok "ai-chamber : baked gateway-wired opencode config present"
+    ok "ai-chamber : baked config gateway-wired, phantoms disabled"
   else
-    bad "ai-chamber : baked gateway-wired opencode config missing"
+    bad "ai-chamber : baked config (gateway wiring / disabled_providers)"
   fi
 fi
 check_tool "shared: node"                    ai-opencode:latest  node  --version

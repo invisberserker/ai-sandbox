@@ -299,6 +299,14 @@ RUN npm install -g --no-fund --no-audit "@opencode/cli@${OPENCODE_VERSION}" \
 # "update": "disable" is deliberate: the image PINS the CLI, so
 # in-sandbox update checks are noise + phone-home traffic — refreshing is
 # `just bump-agents && just build`, never an in-container upgrade.
+# "disabled_providers": ["openai","opencode"] suppresses the two catalog
+# providers the sandbox's DUMMY keys would otherwise auto-activate from
+# the environment (OPENAI_API_KEY -> OpenAI, OPENCODE_API_KEY -> OpenCode
+# Zen). They are phantom routes: the real credentials belong to the
+# gateway routes below, so letting them light up only invites requests
+# with a worthless dummy. OpenAI is re-enable-able the documented way
+# once a real key exists on the Mac (docs/AGENT-CONFIG.md -> "Phantom
+# catalog providers"); OpenCode Zen is intentionally disabled for good.
 COPY rootfs/root/.config/opencode/opencode.json /root/.config/opencode/opencode.json
 
 # --- STAGE: deepseek flavor (DeepSeek Harness web UI) --------------------------------

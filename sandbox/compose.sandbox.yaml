@@ -85,6 +85,12 @@ services:
       # Ad-hoc OpenAI-compatible tools use the two OPENAI_* vars below; a
       # project can retarget them to another gateway route via its .ai.env
       # (template: sandbox/ai.env.example) — dummy stays, route changes.
+      # NOTE: these dummies also AUTO-ACTIVATE the catalog `openai` and
+      # `opencode` (OpenCode Zen) providers inside the OpenCode engine. The
+      # baked opencode.json disables both ("disabled_providers") so the TUI
+      # and chamber flavors show only real gateway routes; re-enabling
+      # OpenAI with a real key is documented in docs/AGENT-CONFIG.md ->
+      # "Phantom catalog providers".
       # ---------------------------------------------------------------
       # OpenCode Go key — ONE canonical name, matching the upstream/pi-ai
       # convention, shared by all agent flavors: OpenCode v2 reads it via the

@@ -138,6 +138,27 @@ http://host.docker.internal:4000, http://{$DOCKER_GATEWAY}:4000, http://127.0.0.
 	# 	}
 	# }
 
+	# --- OpenAI (DISABLED — the supported path to turn it back on) ---------------
+	# The baked opencode.json disables the catalog `openai` provider
+	# ("disabled_providers": ["openai", ...]): the sandbox's dummy
+	# OPENAI_API_KEY would otherwise auto-activate it as a phantom route.
+	# When you have a real OpenAI key, this is the documented re-enable
+	# path (docs/AGENT-CONFIG.md -> "Phantom catalog providers"):
+	#   1. ~/.ai-secrets/ai-gateway.env:  REAL_OPENAI_API_KEY=sk-...
+	#   2. uncomment this block         (then: just gateway-reload)
+	#   3. project .ai.env:  OPENAI_BASE_URL=http://host.docker.internal:4000/openai/v1
+	#   4. baked opencode.json: add providers.openai.settings.baseURL =
+	#      http://host.docker.internal:4000/openai/v1 and drop "openai"
+	#      from disabled_providers   (then: just build)
+	# OpenCode Zen (`opencode` provider id) is NOT this: it stays disabled,
+	# permanently, by intent.
+	# handle_path /openai/* {
+	# 	reverse_proxy https://api.openai.com {
+	# 		header_up Host api.openai.com
+	# 		header_up Authorization "Bearer {env.REAL_OPENAI_API_KEY}"
+	# 	}
+	# }
+
 	# Default-deny: 403 (not 404) so a misconfigured agent fails loudly and
 	# immediately at the gateway instead of timing out upstream.
 	respond 403

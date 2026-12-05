@@ -126,6 +126,96 @@ Sandboxes created before this override was baked keep their old
 `/root/.config/opencode/opencode.json` inside them to add the
 `deepseek` block, or `just purge <project>` to re-seed from the image.
 
+### Phantom catalog providers (OpenAI, OpenCode Zen) — disabled by default
+
+The compose environment seeds dummy credentials for ad-hoc tools
+(`OPENAI_API_KEY`, `OPENCODE_API_KEY` — see
+`sandbox/compose.sandbox.yaml`). The OpenCode engine auto-activates the
+catalog providers whose env vars are set, so without a guard the same
+engine — for the opencode TUI **and** for the chamber flavor — also
+lights up two providers nobody configured:
+
+| Provider id | Shown as | Triggered by | Why it is a phantom |
+| --- | --- | --- | --- |
+| `openai` | OpenAI | `OPENAI_API_KEY` | a phantom: its real credential would be a gateway route, not the dummy |
+| `opencode` | **OpenCode Zen** | `OPENCODE_API_KEY` (the same dummy the `/opencode-go` route uses) | never usable here |
+
+Both are **disabled in the baked config** with the v1 field OpenChamber's
+own Providers toggle writes:
+
+```json
+"disabled_providers": ["openai", "opencode"]
+```
+
+Verified behavior: the engine drops every OpenAI and OpenCode Zen
+catalog model from its listing while `deepseek` and `opencode-go` remain, and
+OpenChamber's `/api/provider/disabled` reports both — its Providers page
+shows them disabled and its model picker does not offer them. The dummy
+env vars themselves stay set: ad-hoc OpenAI-SDK tools inside the sandbox
+are unaffected (the disable list is engine/provider config, not env).
+
+Sandboxes created before this list was baked keep their old
+`opencode.json` on the `home-config` volume. Fix one live sandbox either
+in the OpenChamber UI (Settings → Providers → enable toggle OFF for
+OpenAI and OpenCode Zen — the toggle writes this exact field to that
+project's volume config) or by hand-editing
+`/root/.config/opencode/opencode.json`; or `just purge <project>-chamber`
+to re-seed.
+
+**Re-enabling OpenAI later (when you have a real key).** This is the
+supported path; OpenCode Zen is intentionally left disabled for good —
+don't enable it (it would need its own Console plan/route and there is
+none in this stack).
+
+1. Host: add the real key and the gateway route.
+
+   ```bash
+   # ~/.ai-secrets/ai-gateway.env
+   REAL_OPENAI_API_KEY=sk-...
+   ```
+
+   ```caddyfile
+   # gateway/Caddyfile — uncomment the commented /openai block
+   handle_path /openai/* {
+       reverse_proxy https://api.openai.com {
+           header_up Host api.openai.com
+           header_up Authorization "Bearer {env.REAL_OPENAI_API_KEY}"
+       }
+   }
+   ```
+
+   Then `just seed-secrets && just gateway-reload` (the route validates
+   before it is installed).
+
+2. Sandbox env: the compose dummies already provide `OPENAI_API_KEY`,
+   but `OPENAI_BASE_URL` points at the DeepSeek route. Point it at the
+   new route in the project's `.ai.env` (loaded into the container at
+   start):
+
+   ```bash
+   OPENAI_BASE_URL=http://host.docker.internal:4000/openai/v1
+   ```
+
+3. Provider endpoint + enable: the baked config's `providers.openai`
+   block (v2 `settings.baseURL`) is not present today. Add it and remove
+   `"openai"` from `disabled_providers` — in the baked image for every
+   project (`images/rootfs/root/.config/opencode/opencode.json`, then
+   `just build`), or per project by hand-editing the seeded
+   `/root/.config/opencode/opencode.json` on that project's volume:
+
+   ```json
+   "providers": {
+     "openai": { "settings": { "baseURL": "http://host.docker.internal:4000/openai/v1" } }
+   },
+   "disabled_providers": ["opencode"]
+   ```
+
+   The credential comes from the standard `OPENAI_API_KEY` env var
+   (dummy in the sandbox — the gateway swaps it in transit), exactly like
+   the other two routes. If the provider still does not appear, check
+   OpenChamber Settings → Providers and the OpenCode server log; a
+   malformed entry is dropped with a warning rather than failing loudly.
+
 ### Gateway-isolated third-party provider (template)
 
 Use this when you care about a third-party provider's key and it offers a
@@ -425,6 +515,11 @@ rule as the other catalog routes.
 - Telemetry: like every flavor, `DO_NOT_TRACK=1` is baked into the
   compose environment — OpenChamber's documented opt-out for its
   anonymous usage reports and update checks.
+- Providers page: the workspace reads the same baked `opencode.json`, so
+  the phantom **OpenAI** and **OpenCode Zen** providers the dummy env
+  keys would otherwise activate are already disabled there (see
+  "Phantom catalog providers" above — that section also documents the
+  supported way to re-enable OpenAI once a real key exists).
 - Running OpenChamber on macOS directly would bypass the sysbox
   boundary. Use the flavor.
 
