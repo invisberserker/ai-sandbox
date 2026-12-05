@@ -24,10 +24,13 @@ The path after the route prefix is forwarded unchanged. That is why one
 (OpenAI Chat, OpenAI Responses, Anthropic Messages, Gemini): each harness
 owns the protocol choice; Console owns the translation. For the same
 reason — one route per **upstream**, not per harness — each route serves
-both consumers: `/opencode-go` carries the OpenCode TUI and the dsh web
+all its consumers: `/opencode-go` carries the OpenCode TUI, the dsh web
 profile's catalog `opencode-go` route (whose pi-ai base URLs the image
-build repoints onto this route), and a single `/deepseek` route serves the
-dsh web profile and the OpenCode flavor's catalog `deepseek` override.
+build repoints onto this route), and the chamber flavor's bundled engine
+(through the same baked opencode.json override as the TUI); the single
+`/deepseek` route serves the dsh web profile, the OpenCode flavor's
+catalog `deepseek` override, and the chamber flavor through that same
+baked config.
 
 A nested container started by the sandbox's inner Docker cannot rely on
 `host.docker.internal`: the name only resolves if the inner daemon adds it

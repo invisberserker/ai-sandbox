@@ -1,8 +1,8 @@
 # Bootstrap
 
 From bare Mac to first sandbox session. Commands run **on the Mac**
-unless a line says otherwise. Agents — including the DSH web UI — run
-inside sandboxes in the VM.
+unless a line says otherwise. Agents — including the DSH and OpenChamber
+web UIs — run inside sandboxes in the VM.
 
 ## 0. Prerequisites
 

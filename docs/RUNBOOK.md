@@ -47,7 +47,7 @@ Read this before debugging any port.
   `0.0.0.0:3000`) so the DNAT can reach them — the UIs are gated (dsh:
   boot token; chamber: UI password in `just logs <p>-chamber`).
 
-**Worked example — fullstack web app, both flavors up.** Project
+**Worked example — fullstack web app, TUI and web flavors up.** Project
 `webapp`, vite on sandbox :5173, API on :5174. In `webapp/.sandbox.env`:
 
 ```bash

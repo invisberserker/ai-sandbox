@@ -37,7 +37,7 @@ internal plumbing behind the verbs below — not part of the API.
 | Command | What it does |
 | --- | --- |
 | `just build [vm]` | Build `ai-base` + the four flavor images (`ai-whiteboard`, `ai-opencode`, `ai-deepseek`, `ai-chamber`) inside the VM. Stamps two tags per image: `:latest` (what sandboxes consume) and `:YYYYMMDD`; a project pins a known-good day with `IMAGE_TAG=YYYYMMDD` in its `.sandbox.env`. |
-| `just bump-agents` | Refresh the two agent CLI pins (`OPENCODE_VERSION`, `DSH_VERSION`) from npm — the weekly habit. Follow with `just build`. |
+| `just bump-agents` | Refresh the three agent CLI pins (`OPENCODE_VERSION`, `DSH_VERSION`, `OPENCHAMBER_VERSION`) from npm — the weekly habit. The chamber pin covers its whole stack (the package bundles its OpenCode server). Follow with `just build`. |
 | `just bump-all` | Refresh every image pin (node patches within the pinned major, typescript, fnm, uv, go, rust, cargo-binstall, base digest) — the monthly-ish habit. Follow with `just build && just verify`. |
 | `just verify [vm]` | Smoke tests inside the VM: services, images, toolchains, gateway routes, one full sysbox boot, and all four flavors of one dir running concurrently. Exits nonzero if anything fails; run it whenever something feels off. |
 
@@ -140,10 +140,10 @@ no trailing argument, no export.
   DIFFERENT flavor is fine: its store is disjoint.
 
   Either way the volumes persist: source, build caches, inner docker
-  images, OpenCode config/auth — and OpenCode's session history
-  (`~/.local/share/opencode`, on the `home-local` volume), so a past
-  conversation can be resumed from the TUI even after `clean`. What
-  only `up` preserves is the live process tree.
+  images, agent config/auth — and the engines' session history
+  (`~/.local/share/opencode` for the OpenCode engine, on the
+  `home-local` volume), so a past conversation can be resumed even
+  after `clean`. What only `up` preserves is the live process tree.
 - **`activate` vs a manual `shell`** — `activate` IS a `shell` run,
   scripted: same fresh-container `compose run --rm`, but the session is
   the repo's one-liner curl (`scripts/go-keepalive.sh`) instead of a

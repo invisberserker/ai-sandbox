@@ -16,7 +16,7 @@ agents run wild without touching anything that matters.
 │  │   ┌────┴──────────┐  ┌───────────────┐  ┌───────────────┐    │   │
 │  │   │ sandbox proj-a │  │ sandbox proj-b│  │ sandbox ...   │    │   │
 │  │   │ inner dockerd  │  │ inner dockerd │  │               │    │   │
-│  │   │ OpenCode/dsh   │  │ OpenCode/dsh  │  │               │    │   │
+│  │   │ agent flavors  │  │ agent flavors │  │               │    │   │
 │  │   │ dummy keys only│  │               │  │               │    │   │
 │  │   └───────────────┘  └───────────────┘  └───────────────┘    │   │
 │  └──────────────────────────────────────────────────────────────┘   │

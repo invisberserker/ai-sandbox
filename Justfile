@@ -258,7 +258,7 @@ bump-agents:
 bump-all:
     bash "{{repo_dir}}/scripts/bump.sh" --all
 
-# verify [VM] — smoke-test the VM, images, sandbox semantics, and three-flavor concurrency.
+# verify [VM] — smoke-test the VM, images, sandbox semantics, and four-flavor concurrency.
 [group('images')]
 verify name=vm_name:
     limactl shell {{name}} -- bash {{repo_in_vm}}/scripts/verify.sh
