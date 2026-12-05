@@ -313,16 +313,19 @@ else
 
   # Chamber mirrors the dsh checks: the !override window, the opt-in dev
   # window, and the telemetry floor the base compose renders into EVERY
-  # flavor's environment block.
+  # flavor's environment block. The env greps accept both renderings:
+  # `docker compose config` normalizes list-style entries to map form
+  # (`DO_NOT_TRACK: "1"`), so a literal `DO_NOT_TRACK=1` grep would
+  # never match — the patterns cover map and list forms alike.
   CFG_CH="$(SANDBOX_IMAGE=ai-chamber:latest docker compose --env-file "$SMOKE_DIR/.sandbox.env" \
     -f "$REPO_DIR/sandbox/compose.sandbox.yaml" -f "$REPO_DIR/sandbox/compose.ports.yaml" \
     -f "$REPO_DIR/sandbox/compose.chamber.yaml" -f "$REPO_DIR/sandbox/compose.chamber.ports.yaml" \
     --project-directory "$SMOKE_DIR" --project-name "$SMOKE-chamber" config 2>/dev/null || true)"
   if printf '%s' "$CFG_CH" | grep -q "3550" && printf '%s' "$CFG_CH" | grep -q "3559" \
      && ! printf '%s' "$CFG_CH" | grep -q "3530" \
-     && printf '%s' "$CFG_CH" | grep -q "DO_NOT_TRACK=1" \
-     && printf '%s' "$CFG_CH" | grep -q "DISABLE_TELEMETRY=1" \
-     && printf '%s' "$CFG_CH" | grep -q "DSH_TELEMETRY_MODE=DISABLED"; then
+     && printf '%s' "$CFG_CH" | grep -qE 'DO_NOT_TRACK(: |=)"?1"?' \
+     && printf '%s' "$CFG_CH" | grep -qE 'DISABLE_TELEMETRY(: |=)"?1"?' \
+     && printf '%s' "$CFG_CH" | grep -qE 'DSH_TELEMETRY_MODE(: |=)"?DISABLED"?'; then
     ok "conc: chamber !override replaces the opencode window; telemetry floor rendered"
   else
     bad "conc: chamber !override / telemetry floor (compose >= 2.24 required?)"
