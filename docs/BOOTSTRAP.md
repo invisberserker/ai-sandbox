@@ -1,8 +1,8 @@
 # Bootstrap
 
 From bare Mac to first sandbox session. Commands run **on the Mac**
-unless a line says otherwise. Agents — including the DSH web UI — run
-inside sandboxes in the VM.
+unless a line says otherwise. Agents — including the DSH and OpenChamber
+web UIs — run inside sandboxes in the VM.
 
 ## 0. Prerequisites
 
@@ -63,15 +63,15 @@ docker info | grep -A3 Runtimes   # inside the VM: sysbox-runc present
 ## 3. Build the images
 
 ```bash
-just build             # base + the three flavors: whiteboard, opencode, deepseek
+just build             # base + the four flavors: whiteboard, opencode, deepseek, chamber
 just verify            # full smoke test — everything below should PASS
 ```
 
-`verify` checks the VM services, all three images (OpenCode, dsh, and the
-agent-free whiteboard), the shared toolchains (node/tsc, rust, go,
-python-via-uv), the gateway routes, boots one real sysbox sandbox to prove
-the inner dockerd + isolation semantics, then runs both flavors of one dir
-concurrently to prove the suffix model.
+`verify` checks the VM services, all four images (OpenCode, dsh,
+chamber, and the agent-free whiteboard), the shared toolchains
+(node/tsc, rust, go, python-via-uv), the gateway routes, boots one real
+sysbox sandbox to prove the inner dockerd + isolation semantics, then
+runs all four flavors of one dir concurrently to prove the suffix model.
 
 ## 4. Secrets (do once)
 
@@ -160,6 +160,20 @@ Open the URL in a macOS browser. The UI runs inside the sysbox sandbox;
 the VM stays agent-less. See [AGENT-CONFIG.md](AGENT-CONFIG.md) for the
 DSH model wiring and per-project `DSH_PORT` planning.
 
+### OpenChamber web workspace (OpenCode engine)
+
+```bash
+just new chamber-proj
+just up chamber-proj-chamber   # prints http://localhost:3090 + the password hint
+```
+
+Same web-app shape, OpenCode engine: an independent MIT workspace
+(bundled server, PWA, mobile pairing through an end-to-end-encrypted
+outbound relay) wired to the same two gateway routes. The UI password
+is printed on every boot (`just logs <p>-chamber`) or fixed via
+`CHAMBER_UI_PASSWORD`. See [AGENT-CONFIG.md](AGENT-CONFIG.md) → Flavor:
+chamber.
+
 ### Whiteboard (no agent CLI)
 
 ```bash
@@ -169,7 +183,7 @@ just up tools-proj-clean   # ai-whiteboard: toolchains + inner docker, no agent
 
 Use this for ad-hoc commands (`npx`, `uv tool run`, `curl`, a custom
 install) without a baked agent. It has the same full toolchain set as the
-two agent flavors.
+three agent flavors.
 
 ## 6. Wiring a real repo
 
@@ -190,7 +204,7 @@ consumers, no merging:
 | File | Who reads it | Enters the sandbox? |
 | --- | --- | --- |
 | `.env` | your application only | only if your app loads it |
-| `.sandbox.env` | docker compose (via the Justfile's `--env-file`) | not as a file — compose only substitutes its `${VAR}` placeholders when rendering the config; a value enters only where the compose files interpolate it into `environment:` (e.g. `DSH_PORT` in the dsh override) |
+| `.sandbox.env` | docker compose (via the Justfile's `--env-file`) | not as a file — compose only substitutes its `${VAR}` placeholders when rendering the config; a value enters only where the compose files interpolate it into `environment:` (e.g. `DSH_PORT` in the dsh override, `CHAMBER_UI_PASSWORD` in the chamber override) |
 | `.ai.env` | compose `env_file` block | yes — every line is injected into the container at start |
 
 Per-machine knobs usually stay out of the repo: add `.sandbox.env` to
@@ -227,8 +241,9 @@ just up proj-alpha
 just attach proj-alpha
 ```
 
-Mac `localhost:N` maps to sandbox port N. The `-dsh` flavor uses its own
-`DSH_PORT_BASE` window (also only when `SANDBOX_PORTS=1`). For one-off or
+Mac `localhost:N` maps to sandbox port N. The `-dsh` and `-chamber`
+flavors use their own `DSH_PORT_BASE` / `CHAMBER_PORT_BASE` windows
+(also only when `SANDBOX_PORTS=1`). For one-off or
 scattered ports — or a live `just shell` session — use a relay instead:
 `just expose proj-alpha 3000` (LEFT = Mac port, RIGHT = sandbox port);
 `just expose proj-alpha` lists listeners, and `just unexpose` releases.
@@ -238,8 +253,8 @@ schemes — two layers of forwarding are involved.
 
 ## IDEs & agent GUIs from the Mac
 
-The DSH flavor is already a web GUI running inside the sandbox; open its
-localhost URL directly. For everything else, the GUI that fits is
+The DSH and OpenChamber flavors are already web GUIs running inside the
+sandbox; open their localhost URLs directly. For everything else, the GUI that fits is
 **VS Code (or Cursor) on the Mac, attached INTO the sandbox container** —
 window and chrome on macOS, agent + code + credentials contract inside the
 sandbox. Provider web/desktop GUIs that run the agent in the provider's
@@ -287,6 +302,6 @@ Notes:
 - Weekly: `just bump-agents && just build && just verify`
 - Something's off: `just verify`, then [RUNBOOK.md](RUNBOOK.md)
 - Every verb on one page: [COMMANDS.md](COMMANDS.md)
-- Reset one flavor: `just clean <p>[-dsh|-clean]` / `just purge <p>[-dsh|-clean]`
+- Reset one flavor: `just clean <p>[-dsh|-chamber|-clean]` / `just purge <p>[-dsh|-chamber|-clean]`
 - Nuke & pave the VM: `just vm-rebuild`
 - Change VM size: set `cpus`/`memory`/`disk` in `.lima.env`, then `just vm-rebuild`

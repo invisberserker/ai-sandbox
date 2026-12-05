@@ -1,0 +1,43 @@
+# =============================================================================
+# OpenChamber (chamber) override — merged by the Justfile for `-chamber`
+# projects after compose.sandbox.yaml (and compose.ports.yaml when
+# SANDBOX_PORTS=1).
+# =============================================================================
+# The chamber image runs the OpenChamber web workspace (OpenCode engine) as
+# its session process (image CMD), but the base compose file publishes no
+# ports. This override:
+#   - publishes the OpenChamber UI on VM loopback at ${CHAMBER_PORT} (lima
+#     forwards it to macOS 127.0.0.1:${CHAMBER_PORT});
+#   - REPLACES any opencode window from compose.ports.yaml with a UI-only
+#     `ports: !override` list (compose >= 2.24), so a chamber sandbox never
+#     inherits the opencode port range;
+#   - passes the UI password knob through (empty = the launcher generates
+#     one per boot and prints it: `just logs <p>-chamber`).
+#
+# State needs NO extra volume: OpenChamber lives under ~/.config/openchamber
+# and its OpenCode engine under ~/.config/opencode + ~/.local/share/opencode
+# — all on the standard home-config/home-local volumes every flavor already
+# mounts. The image seeds a fresh home-config volume with the baked
+# gateway-wired opencode.json (the same file the opencode flavor bakes).
+#
+# The chamber dev-server window is opt-in: compose.chamber.ports.yaml is
+# merged after this file only when SANDBOX_PORTS=1.
+#
+# Each concurrently running chamber project needs its own CHAMBER_PORT.
+# =============================================================================
+services:
+  agent:
+    environment:
+      # Used by /usr/local/bin/chamber-web for the public-port banner.
+      # CHAMBER_PORT / CHAMBER_UI_PASSWORD arrive from .sandbox.env via
+      # ${VAR} interpolation — the one place knob values enter the container.
+      - CHAMBER_PORT=${CHAMBER_PORT:-3090}
+      - CHAMBER_CONTAINER_PORT=3000
+      # Optional fixed UI password; empty = generated per boot (printed in
+      # the startup log: just logs <p>-chamber). Either way it gates the
+      # published UI; the browser asks for it on first visit.
+      - CHAMBER_UI_PASSWORD=${CHAMBER_UI_PASSWORD:-}
+    # UI only. compose.chamber.ports.yaml (opt-in) replaces this list with
+    # the UI plus the chamber dev window.
+    ports: !override
+      - "127.0.0.1:${CHAMBER_PORT:-3090}:3000"

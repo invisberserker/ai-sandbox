@@ -12,5 +12,10 @@
       }
     }
   },
-  "model": "deepseek/deepseek-flash"
+  "model": "deepseek/deepseek-flash",
+  "update": "disable",
+  "disabled_providers": [
+    "openai",
+    "opencode"
+  ]
 }

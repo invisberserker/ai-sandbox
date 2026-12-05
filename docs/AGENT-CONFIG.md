@@ -1,6 +1,6 @@
 # Agent CLI configuration
 
-How the two agent flavors reach their providers through the credential
+How the three agent flavors reach their providers through the credential
 gateway. The gateway is **protocol-blind**: it strips a route prefix,
 forwards the rest of the path to one fixed upstream, and replaces the dummy
 `Authorization` value with the real key. It does not parse model ids or
@@ -21,11 +21,16 @@ real keys live in the sandbox.
 
 The path after the route prefix is forwarded unchanged. That is why one
 `/opencode-go` route covers every OpenCode Go model and every API family
-(OpenAI Chat, OpenAI Responses, Anthropic Messages, Gemini): the TUI owns
-the protocol choice; Console owns the translation. For the same reason —
-one route per **upstream**, not per harness — a single `/deepseek` route
-serves both consumers: the dsh web profile and the OpenCode flavor's
-catalog `deepseek` override.
+(OpenAI Chat, OpenAI Responses, Anthropic Messages, Gemini): each harness
+owns the protocol choice; Console owns the translation. For the same
+reason — one route per **upstream**, not per harness — each route serves
+all its consumers: `/opencode-go` carries the OpenCode TUI, the dsh web
+profile's catalog `opencode-go` route (whose pi-ai base URLs the image
+build repoints onto this route), and the chamber flavor's bundled engine
+(through the same baked opencode.json override as the TUI); the single
+`/deepseek` route serves the dsh web profile, the OpenCode flavor's
+catalog `deepseek` override, and the chamber flavor through that same
+baked config.
 
 A nested container started by the sandbox's inner Docker cannot rely on
 `host.docker.internal`: the name only resolves if the inner daemon adds it
@@ -60,7 +65,8 @@ configs:
       }
     }
   },
-  "model": "deepseek/deepseek-flash"
+  "model": "deepseek/deepseek-flash",
+  "update": "disable"
 }
 ```
 
@@ -70,8 +76,14 @@ URL is pointed at the gateway. The credential comes from the provider's
 standard environment variable — compose sets `OPENCODE_API_KEY` plus
 `DEEPSEEK_API_KEY` to dummies, so the env connections are active with no
 key material in the config file. `OPENCODE_API_KEY` is the one canonical
-name for both Console plans (pay-as-you-go and Go share the workspace key);
-the old `OPENCODE_GO_API_KEY` alias was removed.
+name for both harnesses and both Console plans (pay-as-you-go and Go share
+the workspace key); the old `OPENCODE_GO_API_KEY` alias was removed.
+
+`"update": "disable"` turns off the CLI's update checks: the image pins
+the CLI, so an in-sandbox update notice would be noise (and phone-home
+traffic) — refreshing is `just bump-agents && just build`, never an
+in-container upgrade. The chamber flavor bakes this same file, so its
+bundled engine gets the same treatment.
 
 Use `/models` in the TUI to pick any Go model — or any catalog DeepSeek
 model, which rides the `/deepseek` route (below).
@@ -113,6 +125,96 @@ Sandboxes created before this override was baked keep their old
 `opencode.json` on the `home-config` volume — hand-edit
 `/root/.config/opencode/opencode.json` inside them to add the
 `deepseek` block, or `just purge <project>` to re-seed from the image.
+
+### Phantom catalog providers (OpenAI, OpenCode Zen) — disabled by default
+
+The compose environment seeds dummy credentials for ad-hoc tools
+(`OPENAI_API_KEY`, `OPENCODE_API_KEY` — see
+`sandbox/compose.sandbox.yaml`). The OpenCode engine auto-activates the
+catalog providers whose env vars are set, so without a guard the same
+engine — for the opencode TUI **and** for the chamber flavor — also
+lights up two providers nobody configured:
+
+| Provider id | Shown as | Triggered by | Why it is a phantom |
+| --- | --- | --- | --- |
+| `openai` | OpenAI | `OPENAI_API_KEY` | a phantom: its real credential would be a gateway route, not the dummy |
+| `opencode` | **OpenCode Zen** | `OPENCODE_API_KEY` (the same dummy the `/opencode-go` route uses) | never usable here |
+
+Both are **disabled in the baked config** with the v1 field OpenChamber's
+own Providers toggle writes:
+
+```json
+"disabled_providers": ["openai", "opencode"]
+```
+
+Verified behavior: the engine drops every OpenAI and OpenCode Zen
+catalog model from its listing while `deepseek` and `opencode-go` remain, and
+OpenChamber's `/api/provider/disabled` reports both — its Providers page
+shows them disabled and its model picker does not offer them. The dummy
+env vars themselves stay set: ad-hoc OpenAI-SDK tools inside the sandbox
+are unaffected (the disable list is engine/provider config, not env).
+
+Sandboxes created before this list was baked keep their old
+`opencode.json` on the `home-config` volume. Fix one live sandbox either
+in the OpenChamber UI (Settings → Providers → enable toggle OFF for
+OpenAI and OpenCode Zen — the toggle writes this exact field to that
+project's volume config) or by hand-editing
+`/root/.config/opencode/opencode.json`; or `just purge <project>-chamber`
+to re-seed.
+
+**Re-enabling OpenAI later (when you have a real key).** This is the
+supported path; OpenCode Zen is intentionally left disabled for good —
+don't enable it (it would need its own Console plan/route and there is
+none in this stack).
+
+1. Host: add the real key and the gateway route.
+
+   ```bash
+   # ~/.ai-secrets/ai-gateway.env
+   REAL_OPENAI_API_KEY=sk-...
+   ```
+
+   ```caddyfile
+   # gateway/Caddyfile — uncomment the commented /openai block
+   handle_path /openai/* {
+       reverse_proxy https://api.openai.com {
+           header_up Host api.openai.com
+           header_up Authorization "Bearer {env.REAL_OPENAI_API_KEY}"
+       }
+   }
+   ```
+
+   Then `just seed-secrets && just gateway-reload` (the route validates
+   before it is installed).
+
+2. Sandbox env: the compose dummies already provide `OPENAI_API_KEY`,
+   but `OPENAI_BASE_URL` points at the DeepSeek route. Point it at the
+   new route in the project's `.ai.env` (loaded into the container at
+   start):
+
+   ```bash
+   OPENAI_BASE_URL=http://host.docker.internal:4000/openai/v1
+   ```
+
+3. Provider endpoint + enable: the baked config's `providers.openai`
+   block (v2 `settings.baseURL`) is not present today. Add it and remove
+   `"openai"` from `disabled_providers` — in the baked image for every
+   project (`images/rootfs/root/.config/opencode/opencode.json`, then
+   `just build`), or per project by hand-editing the seeded
+   `/root/.config/opencode/opencode.json` on that project's volume:
+
+   ```json
+   "providers": {
+     "openai": { "settings": { "baseURL": "http://host.docker.internal:4000/openai/v1" } }
+   },
+   "disabled_providers": ["opencode"]
+   ```
+
+   The credential comes from the standard `OPENAI_API_KEY` env var
+   (dummy in the sandbox — the gateway swaps it in transit), exactly like
+   the other two routes. If the provider still does not appear, check
+   OpenChamber Settings → Providers and the OpenCode server log; a
+   malformed entry is dropped with a warning rather than failing loudly.
 
 ### Gateway-isolated third-party provider (template)
 
@@ -222,7 +324,7 @@ Other flavors ignore both.
 Useful commands:
 
 ```bash
-just dsh-url dsh-proj        # print the plain macOS URL
+just ls                       # every project's flavors + web UI URLs
 just logs dsh-proj-dsh       # startup log (URL/token; add -f to follow)
 just attach dsh-proj-dsh     # shell inside the running sandbox
 just clean dsh-proj-dsh      # stop/remove container; dsh-home volume kept
@@ -235,8 +337,9 @@ The baked web profile is
 `/root/.dsh/profiles/web/cordis.patch.yml` (on the `dsh-home` volume after
 first mount). “Cordis” is the plugin framework DSH is built on; a profile
 is a stack of Cordis patch layers, and `cordis.patch.yml` is the fixed
-user-layer filename chosen by DSH, not by this repo. It defines an
-OpenAI-compatible custom provider:
+user-layer filename chosen by DSH, not by this repo. It defines two
+providers — a hand-declared OpenAI-compatible route and the installed
+catalog's OpenCode Go route:
 
 ```yaml
 - id: llm-pi-ai
@@ -256,26 +359,169 @@ OpenAI-compatible custom provider:
             name: DeepSeek Flash
           - id: deepseek-v4-pro
             name: DeepSeek V4 Pro
+      opencode-go:
+        displayName: OpenCode Go (sandbox gateway)
+        apiKeyEnv: OPENCODE_API_KEY
 - id: agent-default-model
   config:
     provider: deepseek-gateway
     model: deepseek-flash
 ```
 
-`DEEPSEEK_API_KEY` is a dummy set by compose; the gateway swaps it for
-`REAL_DEEPSEEK_API_KEY`. The current official API model ids are
+`DEEPSEEK_API_KEY` and `OPENCODE_API_KEY` are dummies set by compose;
+the gateway swaps them for `REAL_DEEPSEEK_API_KEY` / `REAL_OPENCODE_API_KEY`
+in transit. The DeepSeek route is a hand-declared custom provider, so its
+model list is written here: the current official API ids are
 `deepseek-flash` and `deepseek-v4-pro` — the legacy
 `deepseek-chat`/`deepseek-reasoner` names were retired upstream on
-2026-07-24. In **Settings → Models**, use **Fetch available models** to
-refresh the list, or add the current ids by hand. The `compat` switches
-are DeepSeek API compatibility settings, not gateway logic.
+2026-07-24. **Fetch available models** interrogates its live
+`/deepseek/v1/models` listing, and the `compat` switches are DeepSeek API
+compatibility settings, not gateway logic.
+
+`opencode-go` is different on purpose: it is the **installed catalog's**
+provider, listed by id only. Its model list, per-model wire protocols,
+capacities and reasoning levels all come from the pi-ai package shipped in
+the image, and the Dockerfile rewrites that catalog's absolute
+`https://opencode.ai/...` base URLs onto the `/opencode-go` gateway route
+at build time — DSH has no per-model `baseURL` override, and a route-level
+one would force a single protocol on every model. That is what keeps all
+four native API families working while the sandbox still holds no real
+key. Never paste a real key for this route in Settings: it would be stored
+on the dsh-home volume instead of the VM gateway.
+
+Consequently **Fetch available models is not live for `opencode-go`**: DSH
+answers a catalog provider from the installed catalog with no network call
+(its own provider guide documents this). The list refreshes on **image
+rebuild**, because the Dockerfile installs dsh without a lockfile and
+`@earendil-works/pi-ai` resolves through a caret range. Do not adopt a
+fetched list into `cordis.patch.yml` — an explicit `models:` list freezes
+the catalog, and later pi-ai id churn makes it fail resolution. A project
+whose dsh-home volume was seeded before this route existed keeps the old
+profile patch: purge it (`just purge <project>-dsh`) or hand-edit the patch
+to pick the route up — and a profile from before the key-name cleanup names
+`OPENCODE_GO_API_KEY`, so change that to `OPENCODE_API_KEY` too.
 
 The workspace directory to select in the DSH UI is `/workspace`, the
 project directory on the Mac bind-mounted into the sandbox.
 
+### Telemetry
+
+DSH has two distinct upload paths; both are off in this stack, by two
+different mechanisms:
+
+- **OpenTelemetry session telemetry** — the base profile mounts the
+  session-telemetry OTLP exporter (default `FEEDBACK_ONLY`: nothing is
+  sent without an explicit `/feedback` command). The compose
+  environment sets `DSH_TELEMETRY_MODE=DISABLED`, its documented off
+  switch, so even feedback uploads nothing. Product analytics is a
+  Desktop-only composition and is never mounted by the web profile.
+- **Session-log upload on official API requests** — upstream defaults
+  `dsh-session-log-deepseek` to `enabled`, embedding up to 8 MiB of
+  canonical session events in a `dsh_session_log` request field on
+  every request through the official DeepSeek adapter. That is the
+  Settings → General → **"Upload Session Log when using the official
+  model API"** switch, and it is NOT the same flag as the OTLP exporter.
+  It has no environment switch, so the baked web profile pins it
+  (`session-log-deepseek: enabled: false` in
+  `images/rootfs/root/.dsh/profiles/web/cordis.patch.yml`). A home
+  patch outranks the shipped default and the settings switch — a
+  conflicting UI write is rejected, and opting back in means editing
+  that file on the project's dsh-home volume (then restart the flavor).
+  In practice the field only fires through the official
+  `deepseek-official` route, which the baked profile hides unless you
+  BYOK `DEEPSEEK_DIRECT_API_KEY` — the pin closes that path too,
+  because the credential gateway forwards request bodies verbatim.
+
 DSH is meant to run in the sandbox. Running it on macOS directly would
 bypass the sysbox boundary; the gateway would still protect the DeepSeek
 key, but the agent would have macOS filesystem access. Use the flavor.
+
+## Flavor: chamber (`ai-chamber`, `-chamber` suffix)
+
+This is the **OpenChamber web workspace** (openchamber.dev — an
+independent MIT project, not an opencode fork) running inside a sysbox
+sandbox, with the **OpenCode engine bundled by `@openchamber/web`**. One
+pin governs the whole stack: `OPENCHAMBER_VERSION` in
+`images/docker-bake.hcl` covers both the workspace and its bundled
+OpenCode server (the `OPENCODE_VERSION` pin belongs to the TUI flavor
+alone). The VM stays agent-less; the browser on macOS reaches the
+sandbox through a published port.
+
+### Start it
+
+```bash
+just new chamber-proj
+just up chamber-proj-chamber
+# prints http://localhost:3090 and the password hint
+```
+
+Open that URL in a browser on the Mac. The launcher
+(`/usr/local/bin/chamber-web`) prints the UI password on every boot —
+`just logs chamber-proj-chamber` shows it. Set `CHAMBER_UI_PASSWORD` in
+the project's `.sandbox.env` for a stable password across container
+recreates. Each concurrent chamber project needs its own `CHAMBER_PORT`
+(3090, 3091, 3092, ...); the dev-server window (`CHAMBER_PORT_BASE`)
+is opt-in with `SANDBOX_PORTS=1` and needs its own range. Other flavors
+ignore both.
+
+The browser can install the workspace as a **PWA** (address-bar
+"Install" — localhost is a secure context). OpenChamber's mobile apps
+pair through its **outbound, end-to-end-encrypted relay**: Settings →
+Remote Instances → Connect to this server → Add a device → "Anywhere"
+scope. The sandbox holds only an outbound connection; the relay cannot
+read session content, and per-device tokens are revocable in the same
+settings. Direct LAN pairing doesn't exist behind the Lima VM's NAT —
+"Anywhere" (relay) is the intended scope. A self-hosted relay is
+possible via `OPENCHAMBER_RELAY_URL` in the project's `.ai.env` if you
+want zero vendor-relay metadata; the default relay sees only encrypted
+frames and connection times.
+
+### Provider wiring
+
+Identical file, identical trick as the opencode flavor: the image bakes
+the same `opencode.json` (endpoint overrides onto the two gateway
+routes), `/root/.config/opencode/opencode.json`, and the seeded
+home-config volume carries it into fresh projects. OpenChamber models
+config exactly like OpenCode — its bundled server reads the user config
+(`~/.config/opencode/opencode.json`) layered under its own per-instance
+plugin config, plus project-level `opencode.json(c)` if a repo ships
+one. In the UI the two routes appear as the usual providers:
+
+- **DeepSeek (gateway)** — the baked `deepseek` override, default model
+  `deepseek/deepseek-flash`, dummy `DEEPSEEK_API_KEY` swapped for
+  `REAL_DEEPSEEK_API_KEY` in transit.
+- **OpenCode Go (gateway)** — the baked `opencode-go` override, models
+  from OpenCode's catalog, dummy `OPENCODE_API_KEY` swapped in transit.
+
+Ad-hoc OpenAI-compatible providers work through Settings → Providers →
+"Other / Custom" — point the base URL at a gateway route (see the
+template in `gateway/Caddyfile`) and reference the dummy env var; never
+paste a real key into the sandbox.
+
+A rebuild refreshes the catalog and engine together: bump
+`OPENCHAMBER_VERSION` (`just bump-agents`) and `just build`. Do not
+adopt model lists into hand-written config — the same freeze-again
+rule as the other catalog routes.
+
+### Notes
+
+- The bundled engine's version is whatever `@openchamber/web` ships
+  (currently the 2.4.x line) — do not expect it to match `OPENCODE_VERSION`.
+- State layout: workspace config under `~/.config/openchamber`, engine
+  config under `~/.config/opencode`, sessions under
+  `~/.local/share/opencode` — all on the standard home-config/home-local
+  volumes, no flavor-specific volume. Re-seed the baked config by
+  removing the flavor's `home-config` volume (`just purge` wipes it).
+- Telemetry: like every flavor, `DO_NOT_TRACK=1` is baked into the
+  compose environment — OpenChamber's documented opt-out for its
+  anonymous usage reports and update checks.
+- Providers page: the workspace reads the same baked `opencode.json`, so
+  the phantom **OpenAI** and **OpenCode Zen** providers the dummy env
+  keys would otherwise activate are already disabled there (see
+  "Phantom catalog providers" above — that section also documents the
+  supported way to re-enable OpenAI once a real key exists).
+- Running OpenChamber on macOS directly would bypass the sysbox
+  boundary. Use the flavor.
 
 ## Flavor: whiteboard (`ai-whiteboard`, `-clean` suffix)
 

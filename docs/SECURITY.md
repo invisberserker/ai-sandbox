@@ -41,7 +41,7 @@ OpenCode TUI / DSH web (sandbox)              VM root namespace
 | Flavor | What the sandbox holds | Gateway route | Upstream |
 | --- | --- | --- | --- |
 | opencode | `OPENCODE_API_KEY=oc_sk_sandbox_dummy`, `DEEPSEEK_API_KEY=sk-deepseek-sandbox-dummy`; baked `opencode.json` endpoint-overrides the catalog `opencode-go` provider to `/opencode-go/inference/go/v1` and the catalog `deepseek` provider to `/deepseek/v1` | `/opencode-go`, `/deepseek` | OpenCode Console (`https://opencode.ai/inference/go/v1`); DeepSeek official (`https://api.deepseek.com`) |
-| deepseek | `DEEPSEEK_API_KEY=sk-deepseek-sandbox-dummy`; baked DSH profile base URL `/deepseek/v1` | `/deepseek` | `https://api.deepseek.com` |
+| deepseek | `DEEPSEEK_API_KEY=sk-deepseek-sandbox-dummy`, `OPENCODE_API_KEY=oc_sk_sandbox_dummy`; baked DSH profile routes the DeepSeek custom provider at `/deepseek/v1` and the catalog `opencode-go` provider at `/opencode-go/...` (pi-ai base URLs rewritten at image build) | `/deepseek`, `/opencode-go` | `https://api.deepseek.com`; OpenCode Console (`https://opencode.ai/inference/go/v1`) |
 | whiteboard (`-clean`) / ad-hoc | `OPENAI_API_KEY=sk-deepseek-sandbox-dummy` | `/deepseek` | DeepSeek official |
 
 Properties (for gateway-routed providers):
@@ -90,6 +90,71 @@ lima forwards it to macOS `localhost`. The VM remains agent-less.
 - DSH's `--trusted-host` fence accepts `localhost:${DSH_PORT}`; it does
   not add authentication by itself. If DSH prints a runtime token/URL,
   use it.
+
+### OpenChamber web UI
+
+The chamber flavor runs the OpenChamber workspace (plus the OpenCode
+server it manages) **inside the sysbox sandbox**, same posture: the port
+is published on the VM loopback (`127.0.0.1:${CHAMBER_PORT}`), lima
+forwards it to macOS `localhost`, and the VM stays agent-less.
+
+- The launcher binds `0.0.0.0` INSIDE the sandbox (required for the
+  published port — loopback-only listeners are invisible through the
+  DNAT), so the UI password is mandatory and always set: generated per
+  boot and printed to the startup log (`just logs <p>-chamber`), or a
+  stable one via `CHAMBER_UI_PASSWORD` in `.sandbox.env`.
+- OpenChamber rotates and holds its bundled OpenCode server's password
+  itself (never typed by anyone) and persists its JWT secret under
+  `~/.config/openchamber` on the home-config volume.
+- **Mobile pairing rides OpenChamber's relay, and the relay cannot read
+  the traffic**: the sandbox keeps a single OUTBOUND connection; devices
+  and server agree on keys directly; the (default vendor-run) relay
+  forwards sealed frames and sees only connection metadata. Per-device
+  tokens are revocable in Settings → Remote Instances. A self-hosted
+  relay (`OPENCHAMBER_RELAY_URL` in the project's `.ai.env`) removes the
+  vendor-metadata share entirely; the relay software is FSL-1.1
+  source-available. Direct same-Wi-Fi pairing does not exist behind the
+  Lima VM's NAT — the relay is the intended path.
+- Browser/PWA access over the published localhost port is plain HTTP
+  local-loopback, same trust level as the DSH UI: protect the Mac
+  account; `just clean <p>-chamber` when not in use.
+
+### Telemetry floor
+
+Usage reporting and update-check traffic are off **by posture**, set in
+the shared compose environment (`sandbox/compose.sandbox.yaml`) so every
+flavor gets it and no real key or per-project knob is involved:
+
+- `DO_NOT_TRACK=1` — the ecosystem convention; OpenChamber's documented
+  opt-out (anonymous usage reports + update checks), also honored by the
+  OpenCode v2 binary's traffic classifier.
+- `DISABLE_TELEMETRY=1` — OpenCode v2's own switch (verified in the
+  shipped binary: either var moves it to "no-telemetry").
+- `DSH_TELEMETRY_MODE=DISABLED` — DSH's documented off switch for the
+  session-telemetry OTLP exporter its base profile mounts (upstream
+  default `FEEDBACK_ONLY`: nothing leaves without an explicit
+  `/feedback`; the env makes it `DISABLED`). Product analytics is
+  Desktop-only and never mounted by the web profile at all.
+- DSH's **other** upload path has no env switch and is pinned off in
+  the baked web profile instead: upstream defaults
+  `dsh-session-log-deepseek` to enabled, embedding up to 8 MiB of
+  canonical session events in a `dsh_session_log` field on every
+  official DeepSeek API request — the Settings → General → "Upload
+  Session Log when using the official model API" switch. The gateway
+  forwards request bodies verbatim, so a sandboxed DSH must not
+  contribute one (it only fires through the official `deepseek-official`
+  route, which the baked profile hides unless BYOK'd — the pin removes
+  even that path). The baked
+  `images/rootfs/root/.dsh/profiles/web/cordis.patch.yml` sets it to
+  `enabled: false`, which outranks the shipped default AND the settings
+  switch (a conflicting UI write is rejected). Opt back in by editing
+  that file on the project's dsh-home volume.
+- The baked `opencode.json` (opencode + chamber flavors) sets
+  `"update": "disable"` — no update-check phone-home from a CLI whose
+  version is pinned by the image anyway.
+
+Opting back in means editing the compose file — deliberately not a
+per-project knob.
 
 ### Subscription OAuth (archived)
 

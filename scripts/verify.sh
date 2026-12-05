@@ -8,9 +8,9 @@
 #   images    : toolchain binaries answer --version (fast; entrypoint bypassed)
 #   sandbox   : ONE full sysbox boot — inner dockerd up, PRIVATE (docker ps
 #               empty), user namespace really in effect, OpenCode functional
-#   conc      : all three flavors of ONE dir at once (suffix model) —
-#               disjoint volumes, opt-in dsh window via !override, OS-env
-#               image precedence, one expose relay
+#   conc      : all four flavors of ONE dir at once (suffix model) —
+#               disjoint volumes, opt-in dsh/chamber windows via !override,
+#               OS-env image precedence, one expose relay
 #
 # Deliberately NOT set -e: we want the full report, not first-fail abort.
 # Exit code is nonzero iff anything failed.
@@ -103,13 +103,14 @@ check_tool() { # check_tool <label> <image> <binary> [args...]
 }
 check_tool "ai-opencode : opencode" ai-opencode:latest opencode --version
 check_tool "ai-deepseek : dsh"      ai-deepseek:latest dsh      --version
+check_tool "ai-chamber : openchamber" ai-chamber:latest openchamber --version
 check_tool "ai-whiteboard : node"    ai-whiteboard:latest    node     --version
 # whiteboard is agent-free BY DESIGN — assert it; a found CLI means a
 # layering leak between stages, not a cosmetic issue.
 if image_exists ai-whiteboard:latest; then
   if docker run --rm --entrypoint bash ai-whiteboard:latest \
-       -c '! command -v claude && ! command -v codex && ! command -v opencode && ! command -v dsh' >/dev/null 2>&1; then
-    ok "ai-whiteboard : agent-free (no claude/codex/opencode/dsh)"
+       -c '! command -v claude && ! command -v codex && ! command -v opencode && ! command -v dsh && ! command -v openchamber' >/dev/null 2>&1; then
+    ok "ai-whiteboard : agent-free (no claude/codex/opencode/dsh/openchamber)"
   else
     bad "ai-whiteboard : contains an agent CLI — stage layering leak, check the Dockerfile"
   fi
@@ -120,6 +121,49 @@ if image_exists ai-deepseek:latest; then
     ok "ai-deepseek : baked dsh web profile present"
   else
     bad "ai-deepseek : baked dsh web profile missing"
+  fi
+  # OpenCode Go is a catalog route: the image must rewrite pi-ai's absolute
+  # base URLs onto /opencode-go, and the baked profile must name only the
+  # compose dummy (no models list, no pasted key). The profile must also
+  # pin the session-log upload OFF (upstream defaults it on).
+  if docker run --rm --entrypoint bash ai-deepseek:latest -c '
+       set -e
+       profile="$DSH_HOME/profiles/web/cordis.patch.yml"
+       grep -q "opencode-go:" "$profile"
+       grep -q "apiKeyEnv: OPENCODE_API_KEY" "$profile"
+       grep -A2 "id: session-log-deepseek" "$profile" | grep -q "enabled: false"
+       catalog="$(find "$(npm root -g)" -path "*/@earendil-works/pi-ai/dist/providers/data/opencode-go.json" -print -quit)"
+       test -n "$catalog" && test -f "$catalog"
+       if grep -q "\"baseUrl\":\"https://opencode.ai/inference/go/" "$catalog"; then exit 1; fi
+       grep -q "\"baseUrl\":\"http://host.docker.internal:4000/opencode-go/inference/go/" "$catalog"
+     ' >/dev/null 2>&1; then
+    ok "ai-deepseek : opencode-go routed via gateway; session-log upload pinned off"
+  else
+    bad "ai-deepseek : opencode-go gateway routing / session-log pin (Dockerfile rewrite / baked profile)"
+  fi
+fi
+if image_exists ai-chamber:latest; then
+  # The chamber flavor must seed the home-config volume with the SAME
+  # gateway-wired OpenCode config as the opencode flavor (its bundled
+  # engine reads the user config the same way), with update checks off,
+  # the dummy-key phantom providers disabled (openai = OpenAI,
+  # opencode = OpenCode Zen; both auto-load from the compose dummies
+  # otherwise), and no key material of its own.
+  if docker run --rm --entrypoint bash ai-chamber:latest -c '
+       node -e "
+         const fs = require(\"node:fs\");
+         const c = JSON.parse(fs.readFileSync(\"/root/.config/opencode/opencode.json\", \"utf8\"));
+         if (c.update !== \"disable\") process.exit(1);
+         const urls = Object.values(c.providers).map(p => p.settings.baseURL);
+         if (urls.length < 2 || !urls.every(u => u.startsWith(\"http://host.docker.internal:4000/\"))) process.exit(1);
+         if (JSON.stringify(c).match(/(oc_sk_|sk-deepseek)/)) process.exit(1);
+         const d = c.disabled_providers || [];
+         if (!d.includes(\"openai\") || !d.includes(\"opencode\")) process.exit(1);
+       "
+     ' >/dev/null 2>&1; then
+    ok "ai-chamber : baked config gateway-wired, phantoms disabled"
+  else
+    bad "ai-chamber : baked config (gateway wiring / disabled_providers)"
   fi
 fi
 check_tool "shared: node"                    ai-opencode:latest  node  --version
@@ -161,32 +205,36 @@ else
 fi
 
 echo "== all flavors, one dir, concurrently (the suffix model) =="
-# Boots the same project dir as all THREE flavors at once: separate
-# compose projects (bare name vs -dsh vs -clean), disjoint
-# volumes/networks, the opt-in ports window merged for both with the dsh
-# override REPLACING the opencode one (!override), OS-env SANDBOX_IMAGE
-# beating --env-file, one ad-hoc expose relay answering on the VM
-# loopback, and the designed loud refusal of an in-window relay claim.
-# This mirrors what the Justfile's compose wrapper builds for `up <p>`
-# + `up <p>-dsh` (+ `up <p>-clean`, the windowless leg — see below).
+# Boots the same project dir as all FOUR flavors at once: separate
+# compose projects (bare name vs -dsh vs -clean vs -chamber), disjoint
+# volumes/networks, the opt-in ports window merged for both web flavors
+# with the dsh/chamber overrides REPLACING the opencode one (!override),
+# OS-env SANDBOX_IMAGE beating --env-file, one ad-hoc expose relay
+# answering on the VM loopback, and the designed loud refusal of an
+# in-window relay claim. This mirrors what the Justfile's compose wrapper
+# builds for `up <p>` + `up <p>-dsh` + `up <p>-chamber` (+ `up
+# <p>-clean`, the windowless leg — see below).
 SMOKE="smoke-conc-$$"
 SMOKE_DIR="/mnt/projects/$SMOKE"
 REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 if ! image_exists ai-opencode:latest || ! image_exists ai-deepseek:latest \
-   || ! image_exists ai-whiteboard:latest; then
-  bad "concurrency smoke skipped — build all three flavors first (just build)"
+   || ! image_exists ai-whiteboard:latest || ! image_exists ai-chamber:latest; then
+  bad "concurrency smoke skipped — build all four flavors first (just build)"
 else
   mkdir -p "$SMOKE_DIR"
   # The conflicting SANDBOX_IMAGE line is deliberate: proves OS env wins.
-  # DSH_PORT=3099 is deliberately NOT the 3080 default: a REAL dsh project
-  # may be up on the VM (e.g. the user's own) — the smoke must never claim
-  # its port. Same idea as the windows below (3530s / 3540s).
+  # DSH_PORT=3099 and CHAMBER_PORT=3100 are deliberately NOT the 3080/3090
+  # defaults: a REAL project may be up on the VM (e.g. the user's own) —
+  # the smoke must never claim its port. Same idea as the windows below
+  # (3530s / 3540s / 3550s).
   printf '%s\n' \
     'SANDBOX_IMAGE=ai-whiteboard:latest' \
     'SANDBOX_PORTS=1' \
     'PORT_BASE=3530' 'PORT_BASE_END=3539' \
     'DSH_PORT_BASE=3540' 'DSH_PORT_BASE_END=3549' \
     'DSH_PORT=3099' \
+    'CHAMBER_PORT_BASE=3550' 'CHAMBER_PORT_BASE_END=3559' \
+    'CHAMBER_PORT=3100' \
     > "$SMOKE_DIR/.sandbox.env"
 
   SANDBOX_IMAGE=ai-opencode:latest docker compose --env-file "$SMOKE_DIR/.sandbox.env" \
@@ -205,24 +253,34 @@ else
   # The -clean leg runs WINDOWLESS on purpose: the smoke env's single
   # PORT_BASE is already claimed by the opencode project — a second
   # claim is the designed loud failure (concurrent window projects need
-  # distinct ranges; the dsh leg shows the per-flavor window instead).
+  # distinct ranges; the dsh/chamber legs show the per-flavor windows
+  # instead).
   SANDBOX_IMAGE=ai-whiteboard:latest docker compose --env-file "$SMOKE_DIR/.sandbox.env" \
     -f "$REPO_DIR/sandbox/compose.sandbox.yaml" \
     --project-directory "$SMOKE_DIR" --project-name "$SMOKE-clean" up -d >/dev/null 2>&1 \
-    && ok "conc: whiteboard (-clean) boots alongside both agents" \
-    || bad "conc: whiteboard (-clean) boots alongside both agents"
+    && ok "conc: whiteboard (-clean) boots alongside the agent flavors" \
+    || bad "conc: whiteboard (-clean) boots alongside the agent flavors"
+
+  SANDBOX_IMAGE=ai-chamber:latest docker compose --env-file "$SMOKE_DIR/.sandbox.env" \
+    -f "$REPO_DIR/sandbox/compose.sandbox.yaml" -f "$REPO_DIR/sandbox/compose.ports.yaml" \
+    -f "$REPO_DIR/sandbox/compose.chamber.yaml" -f "$REPO_DIR/sandbox/compose.chamber.ports.yaml" \
+    --project-directory "$SMOKE_DIR" --project-name "$SMOKE-chamber" up -d >/dev/null 2>&1 \
+    && ok "conc: chamber sandbox boots alongside (project $SMOKE-chamber)" \
+    || bad "conc: chamber sandbox boots alongside (project $SMOKE-chamber)"
 
   if docker ps --filter name="^${SMOKE}-agent-1$" --filter status=running -q | grep -q . \
      && docker ps --filter name="^${SMOKE}-dsh-agent-1$" --filter status=running -q | grep -q . \
+     && docker ps --filter name="^${SMOKE}-chamber-agent-1$" --filter status=running -q | grep -q . \
      && docker ps --filter name="^${SMOKE}-clean-agent-1$" --filter status=running -q | grep -q .; then
-    ok "conc: all three service containers running side by side"
+    ok "conc: all four service containers running side by side"
   else
-    bad "conc: all three service containers running side by side"
+    bad "conc: all four service containers running side by side"
   fi
 
   if docker volume ls --format '{{.Name}}' | grep -q "^${SMOKE}_inner-docker-data$" \
      && docker volume ls --format '{{.Name}}' | grep -q "^${SMOKE}-dsh_inner-docker-data$" \
      && docker volume ls --format '{{.Name}}' | grep -q "^${SMOKE}-dsh_dsh-home$" \
+     && docker volume ls --format '{{.Name}}' | grep -q "^${SMOKE}-chamber_inner-docker-data$" \
      && docker volume ls --format '{{.Name}}' | grep -q "^${SMOKE}-clean_inner-docker-data$"; then
     ok "conc: per-flavor volume namespaces (no shared docker stores)"
   else
@@ -255,6 +313,38 @@ else
     ok "conc: OS env SANDBOX_IMAGE beats the --env-file value"
   else
     bad "conc: OS env SANDBOX_IMAGE beats the --env-file value"
+  fi
+
+  # Chamber mirrors the dsh checks: the !override window, the opt-in dev
+  # window, and the telemetry floor the base compose renders into EVERY
+  # flavor's environment block. The env greps accept both renderings:
+  # `docker compose config` normalizes list-style entries to map form
+  # (`DO_NOT_TRACK: "1"`), so a literal `DO_NOT_TRACK=1` grep would
+  # never match — the patterns cover map and list forms alike.
+  CFG_CH="$(SANDBOX_IMAGE=ai-chamber:latest docker compose --env-file "$SMOKE_DIR/.sandbox.env" \
+    -f "$REPO_DIR/sandbox/compose.sandbox.yaml" -f "$REPO_DIR/sandbox/compose.ports.yaml" \
+    -f "$REPO_DIR/sandbox/compose.chamber.yaml" -f "$REPO_DIR/sandbox/compose.chamber.ports.yaml" \
+    --project-directory "$SMOKE_DIR" --project-name "$SMOKE-chamber" config 2>/dev/null || true)"
+  if printf '%s' "$CFG_CH" | grep -q "3550" && printf '%s' "$CFG_CH" | grep -q "3559" \
+     && ! printf '%s' "$CFG_CH" | grep -q "3530" \
+     && printf '%s' "$CFG_CH" | grep -qE 'DO_NOT_TRACK(: |=)"?1"?' \
+     && printf '%s' "$CFG_CH" | grep -qE 'DISABLE_TELEMETRY(: |=)"?1"?' \
+     && printf '%s' "$CFG_CH" | grep -qE 'DSH_TELEMETRY_MODE(: |=)"?DISABLED"?'; then
+    ok "conc: chamber !override replaces the opencode window; telemetry floor rendered"
+  else
+    bad "conc: chamber !override / telemetry floor (compose >= 2.24 required?)"
+  fi
+  # Same env, but without the opt-in chamber ports file: UI only, no dev window.
+  CFG_CH_NOPORTS="$(SANDBOX_IMAGE=ai-chamber:latest docker compose --env-file "$SMOKE_DIR/.sandbox.env" \
+    -f "$REPO_DIR/sandbox/compose.sandbox.yaml" \
+    -f "$REPO_DIR/sandbox/compose.chamber.yaml" \
+    --project-directory "$SMOKE_DIR" --project-name "$SMOKE-chamber" config 2>/dev/null || true)"
+  if printf '%s' "$CFG_CH_NOPORTS" | grep -q "3000" \
+     && ! printf '%s' "$CFG_CH_NOPORTS" | grep -q "3550" \
+     && ! printf '%s' "$CFG_CH_NOPORTS" | grep -q "3530"; then
+    ok "conc: chamber dev window is opt-in (compose.chamber.ports.yaml only)"
+  else
+    bad "conc: chamber dev window leaked without SANDBOX_PORTS"
   fi
 
   # Relay end-to-end: a listener inside the sandbox, relayed to the VM's
@@ -316,8 +406,25 @@ else
       *) ok "conc: dsh web UI answers on 127.0.0.1:3099 (HTTP $dsh_code — any status proves the publish + launcher are up)" ;;
   esac
 
+  # The chamber web UI check proves the PUBLISH + launcher + the bundled
+  # OpenCode server are up — any HTTP status counts (the UI password
+  # fences the API; the shell page itself still proves the port answers).
+  ch_code=""
+  ch_i=0
+  while [ "$ch_i" -lt 12 ]; do
+    ch_code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 "http://127.0.0.1:3100/" 2>/dev/null || true)"
+    case "$ch_code" in
+        ""|000) sleep 5; ch_i=$((ch_i + 1)) ;;
+        *) break ;;
+    esac
+  done
+  case "$ch_code" in
+      ""|000) bad "conc: chamber web UI on 127.0.0.1:3100 — no HTTP response after ~60s (last code: '${ch_code:-none}' — boot slow? re-run verify)" ;;
+      *) ok "conc: chamber web UI answers on 127.0.0.1:3100 (HTTP $ch_code — any status proves the publish + launcher are up)" ;;
+  esac
+
   # sweep every smoke relay by label (name-agnostic — covers any variant a
-  # killed run might have left), then both projects down -v
+  # killed run might have left), then every project down -v
   relay_ids="$(docker ps -aq --filter label=ai-sandbox.relay="$SMOKE" 2>/dev/null)"
   [ -n "$relay_ids" ] && docker rm -f $relay_ids >/dev/null 2>&1 || true
   SANDBOX_IMAGE=ai-opencode:latest docker compose --env-file "$SMOKE_DIR/.sandbox.env" \
@@ -327,6 +434,10 @@ else
     -f "$REPO_DIR/sandbox/compose.sandbox.yaml" -f "$REPO_DIR/sandbox/compose.ports.yaml" \
     -f "$REPO_DIR/sandbox/compose.dsh.yaml" -f "$REPO_DIR/sandbox/compose.dsh.ports.yaml" \
     --project-directory "$SMOKE_DIR" --project-name "$SMOKE-dsh" down -v >/dev/null 2>&1 || true
+  SANDBOX_IMAGE=ai-chamber:latest docker compose --env-file "$SMOKE_DIR/.sandbox.env" \
+    -f "$REPO_DIR/sandbox/compose.sandbox.yaml" -f "$REPO_DIR/sandbox/compose.ports.yaml" \
+    -f "$REPO_DIR/sandbox/compose.chamber.yaml" -f "$REPO_DIR/sandbox/compose.chamber.ports.yaml" \
+    --project-directory "$SMOKE_DIR" --project-name "$SMOKE-chamber" down -v >/dev/null 2>&1 || true
   SANDBOX_IMAGE=ai-whiteboard:latest docker compose --env-file "$SMOKE_DIR/.sandbox.env" \
     -f "$REPO_DIR/sandbox/compose.sandbox.yaml" \
     --project-directory "$SMOKE_DIR" --project-name "$SMOKE-clean" down -v >/dev/null 2>&1 || true

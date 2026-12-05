@@ -19,21 +19,25 @@ build` runs that skip bake.
 just bump-agents      # scripts/bump.sh rewrites the pins in docker-bake.hcl
                       # from npm / GitHub — fetch failures skip, never guess
 just build            # layer cache absorbs base+node-core+toolchains;
-                      # rebuilds the two thin agent tails (~1 min each;
+                      # rebuilds the three thin agent tails (~1 min each;
                       # whiteboard needs no rebuild — it IS toolchains)
 just verify
 ```
 
 Running sandboxes keep their old image until restarted — the running
-container is immutable. Restart the flavor with `clean <p>[-dsh|-clean]`
-then `up <p>[-dsh|-clean]` to pick up the new `:latest`; a fresh `just
-shell` only applies to a closed flavor.
+container is immutable. Restart the flavor with `clean
+<p>[-dsh|-chamber|-clean]` then `up <p>[-dsh|-chamber|-clean]` to pick
+up the new `:latest`; a fresh `just shell` only applies to a closed
+flavor.
 
 Notes:
 
-- `bump-agents` covers exactly the two CLI pins (one per flavor:
-  opencode, dsh). `uv` lives in the shared toolchains layer — refresh it
-  with `just bump-all`.
+- `bump-agents` covers exactly the three CLI pins (one per agent
+  flavor: opencode, dsh, openchamber). The chamber pin governs the
+  whole stack — `@openchamber/web` bundles its matching OpenCode
+  server, so one bump refreshes workspace AND engine together.
+  `uv` lives in the shared toolchains layer — refresh it with
+  `just bump-all`.
 - `NODE_VERSION` is **major-pinned** — `bump-all` only ever takes newer
   releases within the major it reads from docker-bake.hcl. Moving majors
   (e.g. 26 → 28) is a deliberate, manual edit of that file.
@@ -60,7 +64,7 @@ just verify
 
 Expect a fuller rebuild (base digest change invalidates everything): ~10-15
 min with the mirror's help. If only Rust moved, the shared `toolchains`
-layer and its two agent tails rebuild; base and node-core stay cached.
+layer and its three agent tails rebuild; base and node-core stay cached.
 
 ## 3. Rebuild the VM (when you want a clean slate, or sizing changed)
 

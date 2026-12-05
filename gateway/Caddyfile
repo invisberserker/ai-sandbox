@@ -60,26 +60,40 @@
 	# Plain HTTP on local addresses: no TLS to manage, no admin endpoint.
 	admin off
 	auto_https off
+	# h2/h3 require TLS, so with the default h1+h2+h3 list every start
+	# logs a "skipped because it requires TLS" warning per listen address.
+	# These are plaintext listeners; pin h1 and skip what cannot run.
+	servers {
+		protocols h1
+	}
 }
 
 http://host.docker.internal:4000, http://{$DOCKER_GATEWAY}:4000, http://127.0.0.1:4000 {
 	bind {$DOCKER_GATEWAY} 127.0.0.1
 	# --- OpenCode Go (primary) ---------------------------------------------------
-	# One upstream for every Go model and API family. The sandbox config sets
-	# OPENCODE_API_KEY to a dummy; this line replaces it.
+	# One upstream for every Go model and API family. Consumers:
+	#   opencode flavor  catalog `opencode-go` provider endpoint-overridden to
+	#                    /opencode-go/inference/go/v1 (dummy OPENCODE_API_KEY)
+	#   dsh web profile  catalog `opencode-go` route whose pi-ai base URLs are
+	#                    rewritten to this route at image build (dummy
+	#                    OPENCODE_API_KEY)
+	#   chamber flavor   bundled OpenCode engine reading the same baked
+	#                    opencode.json override as the opencode flavor
 	handle_path /opencode-go/* {
 		reverse_proxy https://opencode.ai {
 			header_up Host opencode.ai
 			header_up Authorization "Bearer {env.REAL_OPENCODE_API_KEY}"
-			# The CLI mirrors the DUMMY into x-goog-api-key on Gemini-family
-			# requests (observed live; @ai-sdk/google behavior). Upstream
-			# authenticates by Authorization for every family — verified:
-			# a Gemini request succeeded with the dummy still attached.
-			# Drop it rather than swap: a value-setting header_up would add
-			# the header to requests that never sent one. If the echo test
-			# ever shows a NEW family key header, add a matching
+			# Family requests mirror the DUMMY into their own key header:
+			# x-goog-api-key on Gemini (@ai-sdk/google behavior, observed
+			# live) and x-api-key on Anthropic (pi-ai's Anthropic SDK, dsh
+			# flavor). Upstream authenticates by Authorization for every
+			# family — this route only ever injects that header — so drop
+			# the mirrors rather than swap them. A value-setting header_up
+			# would add the header to requests that never sent one. If the
+			# echo test ever shows a NEW family key header, add a matching
 			# header_up - line here.
 			header_up -x-goog-api-key
+			header_up -x-api-key
 		}
 	}
 
@@ -92,7 +106,9 @@ http://host.docker.internal:4000, http://{$DOCKER_GATEWAY}:4000, http://127.0.0.
 	#                     (endpoint-override of the catalog `deepseek`
 	#                      provider; its DEEPSEEK_API_KEY dummy is the one
 	#                      compose sets in every flavor)
-	# Both use http://host.docker.internal:4000/deepseek/v1 and append the
+	#   chamber flavor    bundled OpenCode engine reading that same baked
+	#                     opencode.json override
+	# All three use http://host.docker.internal:4000/deepseek/v1 and append the
 	# native path; handle_path strips /deepseek and the upstream receives
 	# /v1/chat/completions.
 	handle_path /deepseek/* {
@@ -125,6 +141,27 @@ http://host.docker.internal:4000, http://{$DOCKER_GATEWAY}:4000, http://127.0.0.
 	# 		header_up Host api.foo.com
 	# 		header_up Authorization "Bearer {env.REAL_FOO_API_KEY}"
 	# 		# header_up x-api-key "{env.REAL_FOO_API_KEY}"  # only if needed
+	# 	}
+	# }
+
+	# --- OpenAI (DISABLED — the supported path to turn it back on) ---------------
+	# The baked opencode.json disables the catalog `openai` provider
+	# ("disabled_providers": ["openai", ...]): the sandbox's dummy
+	# OPENAI_API_KEY would otherwise auto-activate it as a phantom route.
+	# When you have a real OpenAI key, this is the documented re-enable
+	# path (docs/AGENT-CONFIG.md -> "Phantom catalog providers"):
+	#   1. ~/.ai-secrets/ai-gateway.env:  REAL_OPENAI_API_KEY=sk-...
+	#   2. uncomment this block         (then: just gateway-reload)
+	#   3. project .ai.env:  OPENAI_BASE_URL=http://host.docker.internal:4000/openai/v1
+	#   4. baked opencode.json: add providers.openai.settings.baseURL =
+	#      http://host.docker.internal:4000/openai/v1 and drop "openai"
+	#      from disabled_providers   (then: just build)
+	# OpenCode Zen (`opencode` provider id) is NOT this: it stays disabled,
+	# permanently, by intent.
+	# handle_path /openai/* {
+	# 	reverse_proxy https://api.openai.com {
+	# 		header_up Host api.openai.com
+	# 		header_up Authorization "Bearer {env.REAL_OPENAI_API_KEY}"
 	# 	}
 	# }
 

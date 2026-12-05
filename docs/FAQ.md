@@ -26,7 +26,7 @@ every daemon pulls through the VM's registry-mirror cache (the
 via the entrypoint's `--registry-mirror`), so an image is fetched from
 Docker Hub once and served at disk speed to every other project. Disk
 duplication per project-flavor remains by design — `just purge
-<dead-project>[-dsh|-clean]` reclaims it.
+<dead-project>[-dsh|-chamber|-clean]` reclaims it.
 
 Deep dive: [ARCHITECTURE.md](ARCHITECTURE.md) §"Registry mirror".
 
@@ -42,8 +42,9 @@ Providers ship two kinds of GUI, and they behave very differently here:
   **VS Code/Cursor on the Mac, attached INTO the running sandbox
   container** (Dev Containers → Attach to Running Container, over a
   docker context pointing at the VM). Attach, not Remote-SSH: Remote-SSH
-  lands on the VM's OS, where agents must not run. The DSH flavor is
-  already a web UI inside the sandbox; just open its localhost URL.
+  lands on the VM's OS, where agents must not run. The DSH and
+  OpenChamber flavors are already web UIs inside the sandbox; just open
+  their localhost URLs (`just ls` shows them).
 
 Setup walkthrough: [BOOTSTRAP.md](BOOTSTRAP.md) §"IDEs & agent GUIs".
 
@@ -114,8 +115,9 @@ split:
   `PORT_BASE`/`PORT_BASE_END` in the project's `.sandbox.env`, covering
   your app's contiguous dev ports. Identity mapping — sandbox port N
   appears on Mac localhost:N — published on every `just up`. With the same
-  switch on, the `-dsh` flavor gets its own window (`DSH_PORT_BASE`), so
-  both flavors of one dir coexist.
+  switch on, the `-dsh`/`-chamber` flavors get their own windows
+  (`DSH_PORT_BASE`/`CHAMBER_PORT_BASE`), so all flavors of one dir
+  coexist.
 - **Imperative relay** (`kubectl port-forward` style): `just expose
   <name> [HOST:CONTAINER]` — one port, any port, works on live `shell`
   sessions too; natural claim on the same number, loud conflict
@@ -147,8 +149,9 @@ Caddy would duplicate OpenCode Console in the wrong layer.
 ## Why does the OpenCode flavor ride the same /deepseek route as dsh — no separate /opencode-deepseek?
 
 Gateway routes are per-**upstream**, not per harness or per API family.
-Both baked DeepSeek consumers — the dsh web profile and the OpenCode
-flavor's endpoint-override of the catalog `deepseek` provider — send
+Every baked DeepSeek consumer — the dsh web profile, the OpenCode
+flavor's endpoint-override of the catalog `deepseek` provider, and the
+chamber flavor's bundled engine reading the same override — sends
 OpenAI-shaped requests to `api.deepseek.com`. One route strips
 `/deepseek`, forwards `/v1/...`, and swaps in the one real key for
 whichever harness is talking. A second route would only duplicate the

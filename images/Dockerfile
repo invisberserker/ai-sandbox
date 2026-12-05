@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 # =============================================================================
-# ai-sandbox images — three flavors, ALL toolchains each; two carry an agent
+# ai-sandbox images — four flavors, ALL toolchains each; three carry an agent
 # =============================================================================
 #   base        : OS + system tools + inner docker engine   (changes ~never)
 #   node-core   : fnm + pinned Node LTS + tsc    (changes ~quarterly)
@@ -8,13 +8,15 @@
 #                 ↑ shipped directly as ai-whiteboard (NO agent CLI)
 #   opencode    : OpenCode TUI — thin volatile tail (OpenCode Go via gateway)
 #   deepseek    : DeepSeek Harness (dsh) web UI — thin volatile tail
+#   chamber     : OpenChamber web workspace (OpenCode engine) — thin volatile
+#                 tail
 #
 # Layer order IS the update strategy (docs/UPDATES.md): the agent CLI is the
 # most volatile thing in the stack, so each agent flavor is a tiny stage at
 # the very end of a fully shared chain. `just bump-agents && just build`
 # rebuilds each agent tail in ~1 minute; toolchains and below come free
 # from the layer cache. Every flavor contains the identical toolchain set
-# (node/typescript, rust, python, go) and system utils — the two agent
+# (node/typescript, rust, python, go) and system utils — the three agent
 # flavors differ ONLY in which agent CLI (and its provider config) is
 # installed; whiteboard carries none (bring your own agent ad-hoc).
 #
@@ -292,6 +294,19 @@ RUN npm install -g --no-fund --no-audit "@opencode/cli@${OPENCODE_VERSION}" \
 # persist on the volume afterwards. See docs/AGENT-CONFIG.md before
 # changing models. NOTE: a v1-format config (singular `provider` +
 # `options.*`) is silently IGNORED by v2 — keep this file in v2 shape.
+# The chamber flavor bakes this SAME file (its bundled OpenCode engine
+# reads the user config the same way), so the two stay one contract.
+# "update": "disable" is deliberate: the image PINS the CLI, so
+# in-sandbox update checks are noise + phone-home traffic — refreshing is
+# `just bump-agents && just build`, never an in-container upgrade.
+# "disabled_providers": ["openai","opencode"] suppresses the two catalog
+# providers the sandbox's DUMMY keys would otherwise auto-activate from
+# the environment (OPENAI_API_KEY -> OpenAI, OPENCODE_API_KEY -> OpenCode
+# Zen). They are phantom routes: the real credentials belong to the
+# gateway routes below, so letting them light up only invites requests
+# with a worthless dummy. OpenAI is re-enable-able the documented way
+# once a real key exists on the Mac (docs/AGENT-CONFIG.md -> "Phantom
+# catalog providers"); OpenCode Zen is intentionally disabled for good.
 COPY rootfs/root/.config/opencode/opencode.json /root/.config/opencode/opencode.json
 
 # --- STAGE: deepseek flavor (DeepSeek Harness web UI) --------------------------------
@@ -300,10 +315,14 @@ COPY rootfs/root/.config/opencode/opencode.json /root/.config/opencode/opencode.
 # (sandbox/compose.dsh.yaml + `just up <project>-dsh`).
 #
 # Provider wiring is baked into the web profile and points at the gateway:
-#   http://host.docker.internal:4000/deepseek/v1
-# The sandbox holds only DEEPSEEK_API_KEY=sk-deepseek-sandbox-dummy; the
-# gateway swaps it for REAL_DEEPSEEK_API_KEY in transit. The DSH config uses
-# the generic pi-ai OpenAI-compatible adapter, with DeepSeek compat switches.
+#   deepseek-gateway  http://host.docker.internal:4000/deepseek/v1
+#   opencode-go       http://host.docker.internal:4000/opencode-go/...  (catalog)
+# The sandbox holds only DEEPSEEK_API_KEY / OPENCODE_API_KEY dummies; the
+# gateway swaps them for REAL_DEEPSEEK_API_KEY / REAL_OPENCODE_API_KEY in
+# transit. DeepSeek is a hand-declared OpenAI-compatible provider with its
+# compat switches. OpenCode Go reuses pi-ai's own catalog provider (per-model
+# native protocols, compat and reasoning), so its absolute base URLs are
+# repointed at the gateway below instead of restated in the profile.
 #
 # /root/.dsh is a named volume at runtime (compose.dsh.yaml): Docker seeds a
 # fresh flavor volume from the image content on first mount; later edits persist.
@@ -313,9 +332,76 @@ ENV DSH_HOME=/root/.dsh
 RUN npm install -g --no-fund --no-audit "@deepseek-ai/dsh@${DSH_VERSION}" \
  && npm cache clean --force \
  && dsh --version
+# pi-ai's opencode-go catalog carries absolute upstream base URLs, and DSH has
+# no per-model baseURL override (a route-level one would force a single wire
+# protocol on every model). Repoint the catalog at the gateway's /opencode-go
+# route instead: the profile then reuses pi-ai's own catalog provider
+# unchanged, every model keeps its native protocol (OpenAI Chat/Responses,
+# Anthropic, Gemini), and the sandbox never needs a real key. The assertions
+# make a pi-ai layout change fail this build loudly instead of silently
+# reaching opencode.ai with the dummy.
+RUN set -eux; \
+    found=0; \
+    for catalog in $(find "$(npm root -g)" -path '*/@earendil-works/pi-ai/dist/providers/data/opencode-go.json' -print); do \
+      found=1; \
+      test -f "$catalog"; \
+      sed -i 's#"baseUrl":"https://opencode.ai/inference/go/#"baseUrl":"http://host.docker.internal:4000/opencode-go/inference/go/#g' "$catalog"; \
+      if grep -q '"baseUrl":"https://opencode.ai/inference/go/' "$catalog"; then \
+        echo "llm-pi-ai: opencode-go catalog still points at opencode.ai: $catalog" >&2; exit 1; \
+      fi; \
+      grep -q '"baseUrl":"http://host.docker.internal:4000/opencode-go/inference/go/' "$catalog"; \
+      node -e 'const fs = require("node:fs"); const j = JSON.parse(fs.readFileSync(process.argv[1], "utf8")); const bad = Object.values(j).flatMap(m => Object.values(m)).filter(m => m && typeof m === "object" && (!m.baseUrl || !m.baseUrl.startsWith("http://host.docker.internal:4000/opencode-go/inference/go/"))); if (bad.length) { console.error("llm-pi-ai: opencode-go catalog entries not routed via the gateway: " + bad.map(m => m.id).join(", ")); process.exit(1) }' "$catalog"; \
+    done; \
+    test "$found" = 1
 COPY rootfs/root/.dsh/profiles/web/cordis.patch.yml /root/.dsh/profiles/web/cordis.patch.yml
 COPY --chmod=0755 rootfs/usr/local/bin/dsh-web /usr/local/bin/dsh-web
 # The entrypoint still supervises the inner dockerd; this CMD runs DSH as
 # the session process. `just attach`/`docker compose exec agent bash` gives
 # a shell alongside it.
 CMD ["/usr/local/bin/dsh-web"]
+
+# --- STAGE: chamber flavor (OpenChamber web workspace) -----------------------------
+# OpenChamber (openchamber.dev) is an independent MIT web/PWA workspace
+# AROUND the OpenCode engine — not an opencode fork. @openchamber/web
+# bundles the matching OpenCode server (its managed child process), so ONE
+# pin (OPENCHAMBER_VERSION) governs the whole stack; the bare `opencode`
+# TUI stays the opencode flavor's business. It runs INSIDE the sysbox
+# sandbox like the dsh flavor — the VM stays agent-less; the browser on
+# macOS reaches it through the chamber port override (compose.chamber.yaml
+# + `just up <project>-chamber`).
+#
+# Provider wiring reuses the opencode flavor's config VERBATIM: OpenChamber
+# models config exactly like OpenCode does — user config (~/.config/opencode/
+# opencode.json, layered under its own per-instance plugin config), project
+# config, models.dev catalog. The baked endpoint overrides point every
+# provider request at the credential gateway (deepseek + opencode-go); the
+# dummy keys arrive via compose env like in every other flavor. OpenChamber
+# also exposes Settings → Providers → "Other / Custom" for ad-hoc
+# OpenAI-compatible routes, which can point at gateway routes the same way.
+#
+# /root/.config is the seeded home-config volume (compose.sandbox.yaml):
+# Docker seeds a fresh flavor volume with the baked file on first mount;
+# user edits persist. OpenChamber's own state (~/.config/openchamber) and
+# the engine's sessions (~/.local/share/opencode) ride the standard
+# home-config/home-local volumes — no flavor-specific volume needed.
+#
+# npm 12 note: keep the plain `npm install -g` (same contract as the other
+# agent stages). Its install-scripts governance runs direct-dep postinstall
+# scripts (only warns) and blocks only TRANSITIVE scripts —
+# @openchamber/web's native deps (node-pty, @parcel/watcher) ship prebuilt
+# binaries, so nothing needs a script. The node-pty require() below makes a
+# future prebuildless release fail the BUILD loudly instead of breaking
+# terminals at runtime.
+FROM toolchains AS chamber
+ARG OPENCHAMBER_VERSION=unknown
+RUN set -eux; \
+    npm install -g --no-fund --no-audit "@openchamber/web@${OPENCHAMBER_VERSION}"; \
+    npm cache clean --force; \
+    node -e 'const pty = require(require("node:path").join(process.argv[1], "@openchamber/web", "node_modules", "node-pty")); if (typeof pty.spawn !== "function") { process.exit(1) }' "$(npm root -g)"; \
+    openchamber --version
+COPY rootfs/root/.config/opencode/opencode.json /root/.config/opencode/opencode.json
+COPY --chmod=0755 rootfs/usr/local/bin/chamber-web /usr/local/bin/chamber-web
+# The entrypoint still supervises the inner dockerd; this CMD runs the
+# OpenChamber web workspace as the session process. `just attach`/`docker
+# compose exec agent bash` gives a shell alongside it.
+CMD ["/usr/local/bin/chamber-web"]

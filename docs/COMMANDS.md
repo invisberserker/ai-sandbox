@@ -36,10 +36,10 @@ internal plumbing behind the verbs below — not part of the API.
 
 | Command | What it does |
 | --- | --- |
-| `just build [vm]` | Build `ai-base` + the three flavor images (`ai-whiteboard`, `ai-opencode`, `ai-deepseek`) inside the VM. Stamps two tags per image: `:latest` (what sandboxes consume) and `:YYYYMMDD`; a project pins a known-good day with `IMAGE_TAG=YYYYMMDD` in its `.sandbox.env`. |
-| `just bump-agents` | Refresh the two agent CLI pins (`OPENCODE_VERSION`, `DSH_VERSION`) from npm — the weekly habit. Follow with `just build`. |
+| `just build [vm]` | Build `ai-base` + the four flavor images (`ai-whiteboard`, `ai-opencode`, `ai-deepseek`, `ai-chamber`) inside the VM. Stamps two tags per image: `:latest` (what sandboxes consume) and `:YYYYMMDD`; a project pins a known-good day with `IMAGE_TAG=YYYYMMDD` in its `.sandbox.env`. |
+| `just bump-agents` | Refresh the three agent CLI pins (`OPENCODE_VERSION`, `DSH_VERSION`, `OPENCHAMBER_VERSION`) from npm — the weekly habit. The chamber pin covers its whole stack (the package bundles its OpenCode server). Follow with `just build`. |
 | `just bump-all` | Refresh every image pin (node patches within the pinned major, typescript, fnm, uv, go, rust, cargo-binstall, base digest) — the monthly-ish habit. Follow with `just build && just verify`. |
-| `just verify [vm]` | Smoke tests inside the VM: services, images, toolchains, gateway routes, one full sysbox boot, and all three flavors of one dir running concurrently. Exits nonzero if anything fails; run it whenever something feels off. |
+| `just verify [vm]` | Smoke tests inside the VM: services, images, toolchains, gateway routes, one full sysbox boot, and all four flavors of one dir running concurrently. Exits nonzero if anything fails; run it whenever something feels off. |
 
 ## Projects
 
@@ -49,26 +49,28 @@ if it's missing.
 
 **Flavors are per-invocation.** Every project verb takes the project
 name with an optional flavor suffix: `<name>` runs the OpenCode TUI
-sandbox, `<name>-dsh` the DeepSeek Harness one, `<name>-clean` the
-agent-free whiteboard one. All mount the same `~/ai-projects/<name>` dir
-as **separate compose projects** — disjoint containers, volumes and
-networks — so they can run at the same time over one source tree (the dsh
-one also publishes the DSH UI and persists `dsh-home`). A project name
-must never itself end in `-dsh` or `-clean`; `new` rejects both.
+sandbox, `<name>-dsh` the DeepSeek Harness one, `<name>-chamber` the
+OpenChamber one, `<name>-clean` the agent-free whiteboard one. All mount
+the same `~/ai-projects/<name>` dir as **separate compose projects** —
+disjoint containers, volumes and networks — so they can run at the same
+time over one source tree (the dsh one also publishes the DSH UI and
+persists `dsh-home`; the chamber one publishes the OpenChamber UI). A
+project name
+must never itself end in a reserved flavor suffix (`-dsh`, `-chamber`,
+`-clean`); `new` rejects all three.
 
 | Command | What it does |
 | --- | --- |
-| `just ls [vm]` | One-screen tree of `~/ai-projects`: every dir (scaffolded or not, repo marked), the flavors that have EVER been used — decided by their docker volumes, which both `shell` and `up` create and only `purge` removes — and each flavor's live state: `● up` (hint: attach), `◐ shell` (a live one-off session), `○ stopped` (volumes kept; hint: up). `expose` relays show beside their flavor as Mac:sandbox pairs — docker `-p` order, e.g. `relays 4500:4600` — and the `-dsh` line carries its `DSH_PORT` URL. Read-only, one VM roundtrip; with the VM down it degrades to the project list plus a warning. |
+| `just ls [vm]` | One-screen tree of `~/ai-projects`: every dir (scaffolded or not, repo marked), the flavors that have EVER been used — decided by their docker volumes, which both `shell` and `up` create and only `purge` removes — and each flavor's live state: `● up` (hint: attach), `◐ shell` (a live one-off session), `○ stopped` (volumes kept; hint: up). `expose` relays show beside their flavor as Mac:sandbox pairs — docker `-p` order, e.g. `relays 4500:4600` — and the `-dsh` / `-chamber` lines carry their web UI URLs (`DSH_PORT` / `CHAMBER_PORT`, in every state — this is where you look up where to point the browser). Read-only, one VM roundtrip; with the VM down it degrades to the project list plus a warning. |
 | `just new <name>` | Scaffold `~/ai-projects/<name>` with a flavor-agnostic `.sandbox.env` — one file, safe on an existing repo checkout. `<name>`: starts with a letter or digit, lowercase letters/digits/`-`/`_`, never a reserved flavor suffix. Pin a known-good image tag with `IMAGE_TAG=YYYYMMDD` in the file. |
-| `just shell <name>[-dsh|-clean] [vm]` | One-off session: fresh container, **removed at exit** — fresh OS each run, volumes persist. For short, well-defined tasks in a CLOSED project. **Refused while ANY container of that flavor is running**: an up'd sandbox → use `attach`; a live/forgotten `shell` session → it holds the inner docker store, and the message names the container and how to remove it. |
-| `just up <name>[-dsh|-clean] [vm]` | Open the project for work: the sandbox runs in the background and **keeps running** — live context (agent TUI, tmux, dev servers) accumulates across days and project switches. Also required for the ports window and IDE attach. Refused while a live `shell` session of that flavor holds the store. The `-dsh` form prints the DSH URL plus the first-auth hint. |
-| `just attach <name>[-dsh|-clean] [vm]` | Your everyday entry once the flavor is `up`: bash inside the running sandbox. Exit the exec without stopping anything. |
-| `just logs <name>[-dsh|-clean] [vm] [-f]` | Print the running sandbox's startup/supervisor log — last 100 lines, then exit, like `docker logs`/`kubectl logs`. The dsh launcher prints its URL/token here on every boot — including the first-auth `/deepseek?token=…` link. `-f`/`--follow` streams live instead (the flag and the VM name work in either order); Ctrl+C then ends the follow quietly (the stream's designed exit, not a failure). Refused without an up'd container: a live `shell` session's log is the raw TUI escape stream, which floods the terminal ([FAQ](FAQ.md) → "docker logs"). |
-| `just clean <name>[-dsh|-clean] [vm]` | `compose down` for that flavor: containers + network + its expose relays; volumes kept. |
-| `just purge <name>[-dsh|-clean] [vm]` | Prompts y/N, then wipes THAT FLAVOR's volumes (dsh: including dsh-home). Source on the Mac untouched. Relays swept first. |
-| `just expose <name>[-dsh|-clean] [HOST[:CONTAINER]] [vm]` | Forward one sandbox port to macOS localhost, docker `-p` / `kubectl port-forward` order: LEFT = the port you open on the Mac, RIGHT = the port the app listens on inside; a single port maps the same number both sides (e.g. `just expose test 3200:3100` opens Mac `:3200` onto sandbox `:3100`). No spec = discovery: listeners + relay status. The relay targets the compose service name over the project's own network, so sandbox recreates are absorbed via DNS. The VM's own listeners are off-limits (`:4000` gateway, `:5000` mirror) — a claim there fails loudly with a hint. |
-| `just unexpose <name>[-dsh|-clean] [HOST[:CONTAINER]] [vm]` | Release relays — three widening scopes: one claim (`unexpose test 3001`), that flavor's relays (`unexpose test`), every relay on the VM (`unexpose --all`, the "start clean" form — no prompt, relays carry no data). `--all` takes the project-name slot, so the VM follows it: `unexpose --all my-box` (not `unexpose my-box --all`). |
-| `just dsh-url <name>[-dsh|-clean]` | Print the plain DSH macOS URL (`DSH_PORT` from the project's `.sandbox.env`, default 3080). A project-level question: the bare, `-dsh` and `-clean` names all resolve to the same dir, so whichever flavor you named, the answer is the project's DSH UI. No `[vm]` — it only reads the project dir on the Mac. Errors on an unscaffolded name instead of inventing a URL; the first-auth token lives in the logs, not here. |
+| `just shell <name>[-dsh|-chamber|-clean] [vm]` | One-off session: fresh container, **removed at exit** — fresh OS each run, volumes persist. For short, well-defined tasks in a CLOSED project. **Refused while ANY container of that flavor is running**: an up'd sandbox → use `attach`; a live/forgotten `shell` session → it holds the inner docker store, and the message names the container and how to remove it. |
+| `just up <name>[-dsh|-chamber|-clean] [vm]` | Open the project for work: the sandbox runs in the background and **keeps running** — live context (agent TUI, tmux, dev servers) accumulates across days and project switches. Also required for the ports window and IDE attach. Refused while a live `shell` session of that flavor holds the store. The `-dsh` form prints the DSH URL plus the first-auth hint; `-chamber` prints the OpenChamber URL plus the password hint. |
+| `just attach <name>[-dsh|-chamber|-clean] [vm]` | Your everyday entry once the flavor is `up`: bash inside the running sandbox. Exit the exec without stopping anything. |
+| `just logs <name>[-dsh|-chamber|-clean] [vm] [-f]` | Print the running sandbox's startup/supervisor log — last 100 lines, then exit, like `docker logs`/`kubectl logs`. The web-UI launchers print here on every boot — dsh: its URL and the first-auth `/deepseek?token=…` link; chamber: its URL and the generated UI password. `-f`/`--follow` streams live instead (the flag and the VM name work in either order); Ctrl+C then ends the follow quietly (the stream's designed exit, not a failure). Refused without an up'd container: a live `shell` session's log is the raw TUI escape stream, which floods the terminal ([FAQ](FAQ.md) → "docker logs"). |
+| `just clean <name>[-dsh|-chamber|-clean] [vm]` | `compose down` for that flavor: containers + network + its expose relays; volumes kept. |
+| `just purge <name>[-dsh|-chamber|-clean] [vm]` | Prompts y/N, then wipes THAT FLAVOR's volumes (dsh: including dsh-home). Source on the Mac untouched. Relays swept first. |
+| `just expose <name>[-dsh|-chamber|-clean] [HOST[:CONTAINER]] [vm]` | Forward one sandbox port to macOS localhost, docker `-p` / `kubectl port-forward` order: LEFT = the port you open on the Mac, RIGHT = the port the app listens on inside; a single port maps the same number both sides (e.g. `just expose test 3200:3100` opens Mac `:3200` onto sandbox `:3100`). No spec = discovery: listeners + relay status. The relay targets the compose service name over the project's own network, so sandbox recreates are absorbed via DNS. The VM's own listeners are off-limits (`:4000` gateway, `:5000` mirror) — a claim there fails loudly with a hint. |
+| `just unexpose <name>[-dsh|-chamber|-clean] [HOST[:CONTAINER]] [vm]` | Release relays — three widening scopes: one claim (`unexpose test 3001`), that flavor's relays (`unexpose test`), every relay on the VM (`unexpose --all`, the "start clean" form — no prompt, relays carry no data). `--all` takes the project-name slot, so the VM follows it: `unexpose --all my-box` (not `unexpose my-box --all`). |
 | `just activate [vm]` | The unattended OpenCode Go keepalive — the idle-morning ritual as one command. Scaffolds the recipe-owned burner project `go-keepalive`, runs `scripts/go-keepalive.sh` in a one-off sandbox (`shell` semantics, TTY-less, cron/launchd-safe): one gateway-routed curl asking for a dad joke — a 200 reply opens/refreshes the plan's **5-hour rolling window**; anything else fails loudly with the [RUNBOOK](RUNBOOK.md) decode. Then: `purge` minus the y/N (`down -v` — the project is seconds old) and `rm -rf ~/ai-projects/go-keepalive`. No prompts, no residue; a run killed midway is healed by the next. Never use `go-keepalive` as a real project name. |
 
 DSH notes: each concurrently running DSH project needs its own `DSH_PORT`
@@ -138,10 +140,10 @@ no trailing argument, no export.
   DIFFERENT flavor is fine: its store is disjoint.
 
   Either way the volumes persist: source, build caches, inner docker
-  images, OpenCode config/auth — and OpenCode's session history
-  (`~/.local/share/opencode`, on the `home-local` volume), so a past
-  conversation can be resumed from the TUI even after `clean`. What
-  only `up` preserves is the live process tree.
+  images, agent config/auth — and the engines' session history
+  (`~/.local/share/opencode` for the OpenCode engine, on the
+  `home-local` volume), so a past conversation can be resumed even
+  after `clean`. What only `up` preserves is the live process tree.
 - **`activate` vs a manual `shell`** — `activate` IS a `shell` run,
   scripted: same fresh-container `compose run --rm`, but the session is
   the repo's one-liner curl (`scripts/go-keepalive.sh`) instead of a
