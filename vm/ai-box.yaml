@@ -302,6 +302,13 @@ provision:
       ExecStart=/usr/local/bin/caddy run --config /etc/ai-gateway/Caddyfile --adapter caddyfile
       EnvironmentFile=/etc/ai-gateway/secrets.env
       EnvironmentFile=/etc/ai-gateway/bridge.env
+      # Caddy stores its config autosave and TLS bookkeeping under $HOME.
+      # System services without User= get no $HOME, and ProtectSystem=strict
+      # makes the ./caddy fallback (cwd=/) fail read-only. StateDirectory is
+      # exempt from ProtectSystem=strict, so give Caddy a writable home.
+      StateDirectory=caddy
+      StateDirectoryMode=0700
+      Environment=HOME=/var/lib/caddy
       Restart=on-failure
       RestartSec=2
       # The process env holds the real API keys — harden it accordingly:

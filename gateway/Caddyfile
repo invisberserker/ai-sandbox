@@ -60,6 +60,12 @@
 	# Plain HTTP on local addresses: no TLS to manage, no admin endpoint.
 	admin off
 	auto_https off
+	# h2/h3 require TLS, so with the default h1+h2+h3 list every start
+	# logs a "skipped because it requires TLS" warning per listen address.
+	# These are plaintext listeners; pin h1 and skip what cannot run.
+	servers {
+		protocols h1
+	}
 }
 
 http://host.docker.internal:4000, http://{$DOCKER_GATEWAY}:4000, http://127.0.0.1:4000 {
