@@ -119,6 +119,28 @@ forwards it to macOS `localhost`, and the VM stays agent-less.
   local-loopback, same trust level as the DSH UI: protect the Mac
   account; `just clean <p>-chamber` when not in use.
 
+### Telemetry floor
+
+Usage reporting and update-check traffic are off **by posture**, set in
+the shared compose environment (`sandbox/compose.sandbox.yaml`) so every
+flavor gets it and no real key or per-project knob is involved:
+
+- `DO_NOT_TRACK=1` — the ecosystem convention; OpenChamber's documented
+  opt-out (anonymous usage reports + update checks), also honored by the
+  OpenCode v2 binary's traffic classifier.
+- `DISABLE_TELEMETRY=1` — OpenCode v2's own switch (verified in the
+  shipped binary: either var moves it to "no-telemetry").
+- `DSH_TELEMETRY_MODE=DISABLED` — DSH's documented off switch for its
+  OTLP usage exporter. The dsh web profile additionally mounts neither
+  the product-analytics nor the session-telemetry backend, so there is
+  nothing else to disable.
+- The baked `opencode.json` (opencode + chamber flavors) sets
+  `"update": "disable"` — no update-check phone-home from a CLI whose
+  version is pinned by the image anyway.
+
+Opting back in means editing the compose file — deliberately not a
+per-project knob.
+
 ### Subscription OAuth (archived)
 
 The shared `ai-identity` volume for Claude Code / Codex subscription

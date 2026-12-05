@@ -742,32 +742,14 @@ unexpose name spec="" vm=vm_name:
         limactl shell "$vm" -- bash -lc "if docker ps -aq --filter name=\"^{{name}}-expose-$key$\" | grep -q .; then docker rm -f {{name}}-expose-$key >/dev/null; echo \"released {{name}} claim on :$key\"; else echo \"no relay: {{name}}-expose-$key\"; fi"
     fi
 
-# ─── deepseek helpers ─────────────────────────────────────────────────────────
-# The dsh flavor is a suffix, not a verb family: `just up <p>-dsh`,
-# `just clean <p>-dsh`, `just logs <p>-dsh` (URL/token), `just purge
-# <p>-dsh`, `just expose <p>-dsh HOST[:PORT]`. The one bare-name
-# convenience left is dsh-url: it only reads the project dir on the Mac
-# (no VM roundtrip). The first-auth token is NOT here — it lives in the
-# startup logs: `just logs <p>-dsh`.
-
-# dsh-url NAME[-dsh|-chamber|-clean] — print the project's plain DSH macOS URL.
-[group('projects')]
-dsh-url name:
-    #!/bin/bash
-    set -euo pipefail
-    # A PROJECT-level question: the bare, -dsh and -clean names all
-    # resolve to the same dir — the DSH flavor's URL comes from the
-    # project's flavor-agnostic .sandbox.env, whichever flavor you
-    # named. Unscaffolded names error instead of inventing a URL.
-    p="{{name}}"
-    case "$p" in
-        *-dsh|*-clean) p="${p%-*}" ;;
-    esac
-    f="$HOME/ai-projects/$p/.sandbox.env"
-    [ -f "$f" ] || { echo "no ~/ai-projects/$p/.sandbox.env (try: just new $p)" >&2; exit 1; }
-    port="$(sed -n 's/^DSH_PORT=//p' "$f" | tail -1 \
-      | sed 's/[[:space:]]*#.*$//; s/^[[:space:]]*//; s/[[:space:]]*$//')"
-    echo "http://localhost:${port:-3080}"
+# ─── web flavors ───────────────────────────────────────────────────────────────
+# The dsh and chamber flavors are suffixes, not verb families: `just up
+# <p>-dsh` / `just up <p>-chamber`, `just clean <p>-chamber`, `just logs
+# <p>-dsh` (first-auth token) / `just logs <p>-chamber` (UI password),
+# `just purge <p>-dsh`, `just expose <p>-chamber HOST[:PORT]`.
+# Where do you find the web URLs? `just ls` shows them per project (from
+# the flavor-agnostic .sandbox.env), and the verbs that own a moment in
+# time print them too: `up` after start, `logs` on every boot.
 
 # ─── secrets / gateway ────────────────────────────────────────────────────────
 

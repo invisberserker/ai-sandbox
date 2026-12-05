@@ -156,7 +156,6 @@ agent-less in all cases.
 | Print a sandbox's log (web UI password/token) | `just logs proj-alpha-dsh` / `just logs proj-alpha-chamber` (add `-f` to follow live) |
 | Reach a sandbox port on the Mac | opt-in window (`SANDBOX_PORTS=1` in `.sandbox.env`) or `just expose proj-alpha 3000` |
 | See what's listening / release ports | `just expose proj-alpha` / `just unexpose proj-alpha` / `just unexpose --all` |
-| Print a DSH URL | `just dsh-url proj-alpha` |
 | Keepalive ping for the OpenCode Go plan | `just activate` |
 | New project | `just new <name>` |
 | Refresh agent CLIs | `just bump-agents && just build` |

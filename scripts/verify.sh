@@ -317,10 +317,13 @@ else
     -f "$REPO_DIR/sandbox/compose.chamber.yaml" -f "$REPO_DIR/sandbox/compose.chamber.ports.yaml" \
     --project-directory "$SMOKE_DIR" --project-name "$SMOKE-chamber" config 2>/dev/null || true)"
   if printf '%s' "$CFG_CH" | grep -q "3550" && printf '%s' "$CFG_CH" | grep -q "3559" \
-     && ! printf '%s' "$CFG_CH" | grep -q "3530"; then
-    ok "conc: chamber !override replaces the opencode window (compose >= 2.24)"
+     && ! printf '%s' "$CFG_CH" | grep -q "3530" \
+     && printf '%s' "$CFG_CH" | grep -q "DO_NOT_TRACK=1" \
+     && printf '%s' "$CFG_CH" | grep -q "DISABLE_TELEMETRY=1" \
+     && printf '%s' "$CFG_CH" | grep -q "DSH_TELEMETRY_MODE=DISABLED"; then
+    ok "conc: chamber !override replaces the opencode window; telemetry floor rendered"
   else
-    bad "conc: chamber !override replaces the opencode window (compose >= 2.24 required?)"
+    bad "conc: chamber !override / telemetry floor (compose >= 2.24 required?)"
   fi
   # Same env, but without the opt-in chamber ports file: UI only, no dev window.
   CFG_CH_NOPORTS="$(SANDBOX_IMAGE=ai-chamber:latest docker compose --env-file "$SMOKE_DIR/.sandbox.env" \

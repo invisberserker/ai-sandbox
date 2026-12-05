@@ -231,7 +231,7 @@ Other flavors ignore both.
 Useful commands:
 
 ```bash
-just dsh-url dsh-proj        # print the plain macOS URL
+just ls                       # every project's flavors + web UI URLs
 just logs dsh-proj-dsh       # startup log (URL/token; add -f to follow)
 just attach dsh-proj-dsh     # shell inside the running sandbox
 just clean dsh-proj-dsh      # stop/remove container; dsh-home volume kept

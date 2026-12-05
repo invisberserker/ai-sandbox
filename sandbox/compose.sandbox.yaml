@@ -101,6 +101,28 @@ services:
       - OPENAI_API_KEY=sk-deepseek-sandbox-dummy
       - OPENAI_BASE_URL=http://host.docker.internal:4000/deepseek/v1
       # ---------------------------------------------------------------
+      # Telemetry OFF by posture, not by knob: every agent flavor's usage
+      # reporting and update-check traffic is disabled at the source.
+      #   opencode (v2)   : DISABLE_TELEMETRY / DO_NOT_TRACK are both
+      #                     honored by its traffic classifier ("no-telemetry"
+      #                     mode); update checks are separately off via the
+      #                     baked global config's "update": "disable" (the
+      #                     image pins the CLI — updates are a rebuild, not
+      #                     an in-sandbox event).
+      #   dsh             : DSH_TELEMETRY_MODE=DISABLED is its documented
+      #                     off switch for the OTLP usage exporter; the web
+      #                     profile additionally mounts neither the
+      #                     product-analytics nor the session-telemetry
+      #                     backend, so nothing else is even loadable.
+      #   openchamber     : DO_NOT_TRACK=1 is its documented opt-out,
+      #                     covering the anonymous usage reports AND the
+      #                     update checks.
+      # Names unknown to a given CLI are ignored; opting back in means
+      # editing this file (deliberately not a per-project knob).
+      - DO_NOT_TRACK=1
+      - DISABLE_TELEMETRY=1
+      - DSH_TELEMETRY_MODE=DISABLED
+      # ---------------------------------------------------------------
       # Build caches → named volume on the VM's NATIVE disk, not the
       # virtiofs-mounted /workspace: 10-50x faster for cargo/npm/go I/O,
       # and keeps target/ + node_modules out of your Mac's source tree and
