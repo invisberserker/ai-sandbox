@@ -109,11 +109,18 @@ services:
       #                     baked global config's "update": "disable" (the
       #                     image pins the CLI — updates are a rebuild, not
       #                     an in-sandbox event).
-      #   dsh             : DSH_TELEMETRY_MODE=DISABLED is its documented
-      #                     off switch for the OTLP usage exporter; the web
-      #                     profile additionally mounts neither the
-      #                     product-analytics nor the session-telemetry
-      #                     backend, so nothing else is even loadable.
+      #   dsh             : DSH_TELEMETRY_MODE=DISABLED — its documented
+      #                     off switch for the session-telemetry OTLP
+      #                     exporter the base profile mounts (upstream
+      #                     default FEEDBACK_ONLY: nothing leaves without
+      #                     an explicit /feedback); product analytics is
+      #                     Desktop-only, never mounted on web. dsh's OTHER
+      #                     upload path — the dsh_session_log field on
+      #                     official DeepSeek requests ("Upload Session
+      #                     Log" in Settings, default ON) — has no env
+      #                     switch and is pinned off in the baked web
+      #                     profile instead (images/rootfs/root/.dsh/
+      #                     profiles/web/cordis.patch.yml).
       #   openchamber     : DO_NOT_TRACK=1 is its documented opt-out,
       #                     covering the anonymous usage reports AND the
       #                     update checks.
@@ -227,7 +234,7 @@ volumes:
 # EPHEMERALITY LADDER (three reset tiers)
 #   1. just shell <p>[-dsh|-chamber|-clean] — fresh container OS every run: global
 #      packages, /etc edits, rogue cronjobs all vanish; source, caches,
-#      inner images, OpenCode config and dsh state persist on volumes.
+#      inner images, agent config and web-UI state persist on volumes.
 #   2. just purge <p>[-dsh|-chamber|-clean] — also wipes that flavor's volumes (inner
 #      images, build caches, agent state; the -dsh form includes dsh-home).
 #   3. just nuke                 — deletes the entire VM. Survivors: source and

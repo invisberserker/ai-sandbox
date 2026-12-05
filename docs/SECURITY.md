@@ -130,10 +130,25 @@ flavor gets it and no real key or per-project knob is involved:
   OpenCode v2 binary's traffic classifier.
 - `DISABLE_TELEMETRY=1` — OpenCode v2's own switch (verified in the
   shipped binary: either var moves it to "no-telemetry").
-- `DSH_TELEMETRY_MODE=DISABLED` — DSH's documented off switch for its
-  OTLP usage exporter. The dsh web profile additionally mounts neither
-  the product-analytics nor the session-telemetry backend, so there is
-  nothing else to disable.
+- `DSH_TELEMETRY_MODE=DISABLED` — DSH's documented off switch for the
+  session-telemetry OTLP exporter its base profile mounts (upstream
+  default `FEEDBACK_ONLY`: nothing leaves without an explicit
+  `/feedback`; the env makes it `DISABLED`). Product analytics is
+  Desktop-only and never mounted by the web profile at all.
+- DSH's **other** upload path has no env switch and is pinned off in
+  the baked web profile instead: upstream defaults
+  `dsh-session-log-deepseek` to enabled, embedding up to 8 MiB of
+  canonical session events in a `dsh_session_log` field on every
+  official DeepSeek API request — the Settings → General → "Upload
+  Session Log when using the official model API" switch. The gateway
+  forwards request bodies verbatim, so a sandboxed DSH must not
+  contribute one (it only fires through the official `deepseek-official`
+  route, which the baked profile hides unless BYOK'd — the pin removes
+  even that path). The baked
+  `images/rootfs/root/.dsh/profiles/web/cordis.patch.yml` sets it to
+  `enabled: false`, which outranks the shipped default AND the settings
+  switch (a conflicting UI write is rejected). Opt back in by editing
+  that file on the project's dsh-home volume.
 - The baked `opencode.json` (opencode + chamber flavors) sets
   `"update": "disable"` — no update-check phone-home from a CLI whose
   version is pinned by the image anyway.

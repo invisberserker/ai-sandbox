@@ -311,6 +311,34 @@ to pick the route up — and a profile from before the key-name cleanup names
 The workspace directory to select in the DSH UI is `/workspace`, the
 project directory on the Mac bind-mounted into the sandbox.
 
+### Telemetry
+
+DSH has two distinct upload paths; both are off in this stack, by two
+different mechanisms:
+
+- **OpenTelemetry session telemetry** — the base profile mounts the
+  session-telemetry OTLP exporter (default `FEEDBACK_ONLY`: nothing is
+  sent without an explicit `/feedback` command). The compose
+  environment sets `DSH_TELEMETRY_MODE=DISABLED`, its documented off
+  switch, so even feedback uploads nothing. Product analytics is a
+  Desktop-only composition and is never mounted by the web profile.
+- **Session-log upload on official API requests** — upstream defaults
+  `dsh-session-log-deepseek` to `enabled`, embedding up to 8 MiB of
+  canonical session events in a `dsh_session_log` request field on
+  every request through the official DeepSeek adapter. That is the
+  Settings → General → **"Upload Session Log when using the official
+  model API"** switch, and it is NOT the same flag as the OTLP exporter.
+  It has no environment switch, so the baked web profile pins it
+  (`session-log-deepseek: enabled: false` in
+  `images/rootfs/root/.dsh/profiles/web/cordis.patch.yml`). A home
+  patch outranks the shipped default and the settings switch — a
+  conflicting UI write is rejected, and opting back in means editing
+  that file on the project's dsh-home volume (then restart the flavor).
+  In practice the field only fires through the official
+  `deepseek-official` route, which the baked profile hides unless you
+  BYOK `DEEPSEEK_DIRECT_API_KEY` — the pin closes that path too,
+  because the credential gateway forwards request bodies verbatim.
+
 DSH is meant to run in the sandbox. Running it on macOS directly would
 bypass the sysbox boundary; the gateway would still protect the DeepSeek
 key, but the agent would have macOS filesystem access. Use the flavor.

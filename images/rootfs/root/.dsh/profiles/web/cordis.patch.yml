@@ -84,3 +84,20 @@
 - id: llm-deepseek
   config:
     apiKeyEnv: DEEPSEEK_DIRECT_API_KEY
+
+# Session-log upload OFF by posture — the Settings → General → "Upload
+# Session Log when using the official model API" switch. Upstream mounts
+# dsh-session-log-deepseek with enabled:true: every request through the
+# OFFICIAL DeepSeek adapter (provider `deepseek-official` — the built-in
+# route hidden above unless DEEPSEEK_DIRECT_API_KEY is set) embeds a
+# dsh_session_log field with up to 8 MiB of canonical session events,
+# and the credential gateway forwards request bodies verbatim, so a
+# sandboxed DSH must not contribute one. This home patch outranks the
+# shipped default AND the Web switch (conflicting UI writes are
+# rejected); opt back in by editing THIS file on the project's dsh-home
+# volume and restarting the flavor. OpenTelemetry session-telemetry is
+# a SEPARATE upload path — handled by DSH_TELEMETRY_MODE=DISABLED in
+# compose (sandbox/compose.sandbox.yaml), not by this entry.
+- id: session-log-deepseek
+  config:
+    enabled: false
