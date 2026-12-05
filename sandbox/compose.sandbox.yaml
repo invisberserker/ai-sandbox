@@ -16,11 +16,11 @@
 # — the standard dotenv file your app reads — is never consulted by the
 # sandbox tooling. Named volumes are namespaced by the compose project
 # name, so this SAME file serves every project unchanged — and every
-# FLAVOR: the Justfile passes --project-name <dir>[-dsh|-clean], so the
-# opencode, dsh and clean sandboxes of one dir coexist as separate compose
-# projects (disjoint containers/volumes/networks) over the same /workspace
-# bind. The suffix selects the flavor image via the SANDBOX_IMAGE env the
-# Justfile exports (OS env beats --env-file).
+# FLAVOR: the Justfile passes --project-name <dir>[-dsh|-chamber|-clean],
+# so the opencode, dsh, chamber and clean sandboxes of one dir coexist as
+# separate compose projects (disjoint containers/volumes/networks) over
+# the same /workspace bind. The suffix selects the flavor image via the
+# SANDBOX_IMAGE env the Justfile exports (OS env beats --env-file).
 #
 # ISOLATION MODEL (docs/SECURITY.md): runtime sysbox-runc makes this a
 # "system container" — the agent is root INSIDE (apt install works, /etc is
@@ -79,21 +79,24 @@ services:
       #   dsh flavor      → DeepSeek official via /deepseek
       #                     + OpenCode Go via /opencode-go (catalog route;
       #                       the image build repoints pi-ai's base URLs)
+      #   chamber flavor  → same pair, same way: its bundled OpenCode
+      #                     engine reads the SAME baked opencode.json
+      #                     endpoint overrides as the opencode flavor
       # Ad-hoc OpenAI-compatible tools use the two OPENAI_* vars below; a
       # project can retarget them to another gateway route via its .ai.env
       # (template: sandbox/ai.env.example) — dummy stays, route changes.
       # ---------------------------------------------------------------
       # OpenCode Go key — ONE canonical name, matching the upstream/pi-ai
-      # convention, shared by both flavors: OpenCode v2 reads it via the
+      # convention, shared by all agent flavors: OpenCode v2 reads it via the
       # provider's standard env vars (the baked v2 config holds no key
       # material), and the dsh web profile's catalog route names it through
       # apiKeyEnv. The gateway swaps the dummy for the real key.
       - OPENCODE_API_KEY=oc_sk_sandbox_dummy
-      # DeepSeek official key. Two baked consumers, both gateway-routed:
-      # the dsh web profile (via apiKeyEnv) and the opencode flavor's
-      # catalog `deepseek` provider (its endpoint override points it at
-      # /deepseek). Ad-hoc OpenAI-compatible tools can use the OPENAI_*
-      # aliases below.
+      # DeepSeek official key. Baked consumers, all gateway-routed: the dsh
+      # web profile (via apiKeyEnv), the opencode flavor's catalog
+      # `deepseek` provider (its endpoint override points it at /deepseek),
+      # and the chamber flavor through the same baked config. Ad-hoc
+      # OpenAI-compatible tools can use the OPENAI_* aliases below.
       - DEEPSEEK_API_KEY=sk-deepseek-sandbox-dummy
       - OPENAI_API_KEY=sk-deepseek-sandbox-dummy
       - OPENAI_BASE_URL=http://host.docker.internal:4000/deepseek/v1
@@ -200,24 +203,31 @@ volumes:
 
 # =============================================================================
 # EPHEMERALITY LADDER (three reset tiers)
-#   1. just shell <p>[-dsh|-clean] — fresh container OS every run: global
+#   1. just shell <p>[-dsh|-chamber|-clean] — fresh container OS every run: global
 #      packages, /etc edits, rogue cronjobs all vanish; source, caches,
 #      inner images, OpenCode config and dsh state persist on volumes.
-#   2. just purge <p>[-dsh|-clean] — also wipes that flavor's volumes (inner
+#   2. just purge <p>[-dsh|-chamber|-clean] — also wipes that flavor's volumes (inner
 #      images, build caches, agent state; the -dsh form includes dsh-home).
 #   3. just nuke                 — deletes the entire VM. Survivors: source and
 #      secrets (~/.ai-secrets) on the Mac. Volumes die with the VM.
 # =============================================================================
 #
 # =============================================================================
-# DSH (DeepSeek Harness) OVERRIDE
-#   The dsh flavor runs the DSH web UI inside this sandbox. Use
-#   `just up <project>-dsh`; the Justfile merges sandbox/compose.dsh.yaml
-#   after the base/ports files, publishing 127.0.0.1:${DSH_PORT}:3080 and
-#   mounting the dsh-home volume. With SANDBOX_PORTS=1 it also merges
-#   compose.dsh.ports.yaml for the dsh dev window (`ports: !override`).
-#   Open http://localhost:${DSH_PORT} on macOS. Other flavors use the plain
-#   name or -clean (`just up <project>` / `just up <project>-clean`).
+# WEB-UI FLAVOR OVERRIDES (dsh + chamber)
+#   Both web flavors run their UI inside this sandbox as the image CMD and
+#   get their own compose override, merged by the Justfile after this file:
+#     just up <project>-dsh      → sandbox/compose.dsh.yaml
+#       publishes 127.0.0.1:${DSH_PORT}:3080, mounts the dsh-home volume;
+#       first-auth token via `just logs <p>-dsh`.
+#     just up <project>-chamber  → sandbox/compose.chamber.yaml
+#       publishes 127.0.0.1:${CHAMBER_PORT}:3000, no extra volume (state
+#       rides home-config/home-local); UI password via `just logs
+#       <p>-chamber`.
+#   With SANDBOX_PORTS=1 each also merges its own dev-window file
+#   (compose.dsh.ports.yaml / compose.chamber.ports.yaml) whose
+#   `ports: !override` REPLACES the opencode window from
+#   compose.ports.yaml. Other flavors use the plain name or -clean
+#   (`just up <project>` / `just up <project>-clean`).
 # =============================================================================
 #
 # =============================================================================

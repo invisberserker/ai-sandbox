@@ -7,18 +7,20 @@
 # The happy paths:
 #   just vm-up && just build && just verify
 #   just new proj-alpha && just up proj-alpha
-#   just new web-proj  && just up web-proj-dsh   (DeepSeek web UI)
-#   just new tools     && just up tools-clean    (no agent CLI)
+#   just new web-proj  && just up web-proj-dsh      (DeepSeek web UI)
+#   just new web-proj  && just up web-proj-chamber  (OpenChamber web UI)
+#   just new tools     && just up tools-clean       (no agent CLI)
 # Weekly:   just bump-agents && just build && just verify
 # Idle AM:  just activate            (OpenCode Go keepalive: dad-joke ping)
 # Reset:    just vm-rebuild   (VM)  /  just purge proj-alpha  (one flavor)
 #
 # FLAVORS: every project verb takes the project name with an optional
 # flavor suffix — `test` (OpenCode TUI), `test-dsh` (DeepSeek Harness),
-# `test-clean` (ai-whiteboard, no agent CLI). All mount the same
-# ~/ai-projects/test dir; the suffix namespaces containers/volumes/
-# networks (the compose project name) and selects the image. Same flavor
-# twice concurrently is refused where it would corrupt (`shell` vs `up`).
+# `test-chamber` (OpenChamber web workspace, OpenCode engine), `test-clean`
+# (ai-whiteboard, no agent CLI). All mount the same ~/ai-projects/test dir;
+# the suffix namespaces containers/volumes/networks (the compose project
+# name) and selects the image. Same flavor twice concurrently is refused
+# where it would corrupt (`shell` vs `up`).
 #
 # VM names: commands take the VM name as a trailing argument
 # (just vm-up my-box), else $VM_NAME from your shell or .just.env,
@@ -62,26 +64,27 @@ sweep_relays vm project:
 
 # internal: docker compose against a project sandbox. The project arg may
 # carry a flavor suffix: `-dsh` selects the DeepSeek Harness override and
-# image, `-clean` selects ai-whiteboard, and the bare name is OpenCode.
-# The DIR is always the bare name. This recipe runs on the MAC (guards
-# check ~/ai-projects, the mount source); docker compose itself runs in
-# the VM via limactl shell. --project-directory is explicit so bind mounts
-# resolve against the project dir; --env-file points at .sandbox.env
-# (never a repo's .env).
+# image, `-chamber` the OpenChamber override and image, `-clean`
+# ai-whiteboard, and the bare name is OpenCode. The DIR is always the bare
+# name. This recipe runs on the MAC (guards check ~/ai-projects, the mount
+# source); docker compose itself runs in the VM via limactl shell.
+# --project-directory is explicit so bind mounts resolve against the
+# project dir; --env-file points at .sandbox.env (never a repo's .env).
 # File ORDER matters: compose.ports.yaml (only when SANDBOX_PORTS=1) comes
-# BEFORE compose.dsh.yaml, whose `ports: !override` REPLACES the opencode
-# window. The dsh dev window is its own opt-in file, merged LAST. That
-# order relies on docker compose >= 2.24 (the same floor as env_file
-# `required: false` in compose.sandbox.yaml).
+# BEFORE compose.dsh.yaml / compose.chamber.yaml, whose `ports: !override`
+# REPLACES the opencode window. The dsh/chamber dev windows are their own
+# opt-in files, merged LAST. That order relies on docker compose >= 2.24
+# (the same floor as env_file `required: false` in compose.sandbox.yaml).
 [private]
 compose vm project *args:
     #!/bin/bash
     set -euo pipefail
     p="{{project}}"
     case "$p" in
-      *-dsh)   base="${p%-dsh}";   flavor="deepseek" ;;
-      *-clean) base="${p%-clean}"; flavor="whiteboard" ;;
-      *)       base="$p";          flavor="opencode" ;;
+      *-dsh)     base="${p%-dsh}";     flavor="deepseek" ;;
+      *-chamber) base="${p%-chamber}"; flavor="chamber" ;;
+      *-clean)   base="${p%-clean}";   flavor="whiteboard" ;;
+      *)         base="$p";            flavor="opencode" ;;
     esac
     d="$HOME/ai-projects/$base"
     g="/mnt/projects/$base"
@@ -105,6 +108,12 @@ compose vm project *args:
         files="$files -f {{repo_in_vm}}/sandbox/compose.dsh.yaml"
         if [ "$ports_on" = "1" ]; then
             files="$files -f {{repo_in_vm}}/sandbox/compose.dsh.ports.yaml"
+        fi
+    fi
+    if [ "$flavor" = "chamber" ]; then
+        files="$files -f {{repo_in_vm}}/sandbox/compose.chamber.yaml"
+        if [ "$ports_on" = "1" ]; then
+            files="$files -f {{repo_in_vm}}/sandbox/compose.chamber.ports.yaml"
         fi
     fi
     # A FOLLOWING log stream is infinite by design. Ctrl+C travels through
@@ -223,7 +232,7 @@ status name=vm_name:
 
 # ─── images ───────────────────────────────────────────────────────────────────
 
-# build [VM] — build ai-base + the three flavor images.
+# build [VM] — build ai-base + the four flavor images.
 [group('images')]
 build name=vm_name:
     just -f {{justfile()}} _bake default {{name}}
@@ -256,7 +265,7 @@ verify name=vm_name:
 
 # ─── projects / sandboxes ─────────────────────────────────────────────────────
 
-# ls [VM] — tree of ~/ai-projects: projects, used flavors, live sandboxes.
+# ls [VM] — tree of ~/ai-projects: projects, used flavors, live sandboxes, web UI URLs, expose relays.
 [group('projects')]
 ls vm=vm_name:
     #!/bin/bash
@@ -315,11 +324,12 @@ ls vm=vm_name:
         fi
         if [ "$vm_ok" != 1 ]; then continue; fi
         used=0
-        for f in "" "-dsh" "-clean"; do
+        for f in "" "-dsh" "-clean" "-chamber"; do
             case "$f" in
-                "")     label="opencode" ;;
-                "-dsh") label="dsh" ;;
-                *)      label="clean" ;;
+                "")         label="opencode" ;;
+                "-dsh")     label="dsh" ;;
+                "-chamber") label="chamber" ;;
+                *)          label="clean" ;;
             esac
             fname="${name}${f}"
             have "$volumes" "${fname}_inner-docker-data" || continue
@@ -330,12 +340,22 @@ ls vm=vm_name:
             elif printf '%s\n' "$running" | grep -qE -- "^${fname}-agent-run-" 2>/dev/null; then
                 state="shell"; glyph="${yc}◐${rc}"; hint="one-off session"
             fi
+            # The web flavors show their macOS URL (the port from the
+            # project's flavor-agnostic .sandbox.env) in every state —
+            # `just ls` is where you look up where to point the browser.
             extra=""
-            if [ "$f" = "-dsh" ]; then
-                port="$(sed -n 's/^DSH_PORT=//p' "$d/.sandbox.env" 2>/dev/null | tail -1 \
-                    | sed 's/[[:space:]]*#.*$//; s/^[[:space:]]*//; s/[[:space:]]*$//')"
-                extra="  http://localhost:${port:-3080}"
-            fi
+            case "$f" in
+                -dsh)
+                    port="$(sed -n 's/^DSH_PORT=//p' "$d/.sandbox.env" 2>/dev/null | tail -1 \
+                        | sed 's/[[:space:]]*#.*$//; s/^[[:space:]]*//; s/[[:space:]]*$//')"
+                    extra="  http://localhost:${port:-3080}"
+                    ;;
+                -chamber)
+                    port="$(sed -n 's/^CHAMBER_PORT=//p' "$d/.sandbox.env" 2>/dev/null | tail -1 \
+                        | sed 's/[[:space:]]*#.*$//; s/^[[:space:]]*//; s/[[:space:]]*$//')"
+                    extra="  http://localhost:${port:-3090}"
+                    ;;
+            esac
             relays="$(printf '%s\n' "$relaymap" | awk -v p="${fname}-expose-" '
                 index($1, p) == 1 {
                     h = $1; sub(".*-expose-", "", h)
@@ -347,8 +367,9 @@ ls vm=vm_name:
             # tree glyph: └─ on the flavor used last within this project
             later=""
             case "$f" in
-                "")    for g in -dsh -clean; do have "$volumes" "${name}${g}_inner-docker-data" && later=1; done ;;
-                "-dsh") have "$volumes" "${name}-clean_inner-docker-data" && later=1 ;;
+                "")    for g in -dsh -clean -chamber; do have "$volumes" "${name}${g}_inner-docker-data" && later=1; done ;;
+                "-dsh") for g in -clean -chamber; do have "$volumes" "${name}${g}_inner-docker-data" && later=1; done ;;
+                "-clean") have "$volumes" "${name}-chamber_inner-docker-data" && later=1 ;;
             esac
             if [ -n "$later" ]; then cg="├─"; else cg="└─"; fi
             printf '%s%s %-10s %s %-7s  %s%s\n' "$cbar" "${cg}" "$label" "$glyph" "$state" "$hint" "$extra"
@@ -370,7 +391,7 @@ new name:
         ''|*[!a-z0-9_-]*|[!a-z0-9]*)
             echo "project name '$p': start with a letter or digit; use lowercase letters, digits, - or _ (it is the compose project name)" >&2
             exit 1 ;;
-        *-dsh|*-clean)
+        *-dsh|*-chamber|*-clean)
             suffix="${p##*-}"
             echo "project name '$p' ends in the reserved -$suffix flavor suffix — create the bare dir: just new ${p%-$suffix}, then: just up $p" >&2
             exit 1 ;;
@@ -383,13 +404,14 @@ new name:
     else
         echo "$d/.sandbox.env exists — leaving it alone"
     fi
-    echo "enter with:   just up {{name}}         (OpenCode TUI; then: just attach {{name}})"
+    echo "enter with:   just up {{name}}          (OpenCode TUI; then: just attach {{name}})"
     echo "web UI:       just up {{name}}-dsh      (DeepSeek Harness; URL printed after start)"
+    echo "web UI:       just up {{name}}-chamber  (OpenChamber, OpenCode engine; URL + password after start)"
     echo "no agent:     just up {{name}}-clean    (ai-whiteboard toolchains)"
 
 # Long agent sessions: `just up` + `just attach` + tmux inside.
 
-# shell NAME[-dsh|-clean] [VM] — one-off session; refused if any container of that flavor is running.
+# shell NAME[-dsh|-chamber|-clean] [VM] — one-off session; refused if any container of that flavor is running.
 [group('projects')]
 shell name vm=vm_name:
     #!/bin/bash
@@ -407,13 +429,15 @@ shell name vm=vm_name:
     fi
     just -f {{justfile()}} compose {{vm}} {{name}} run --rm agent
 
-# The -dsh suffix starts the DeepSeek Harness flavor and prints its macOS
-# URL + the first-auth hint after start; -clean starts ai-whiteboard.
-# Refused while a live `shell` session of that flavor holds the store — its
-# container shares the up sandbox's inner-docker-data, and two inner
-# dockerds corrupt it.
+# The -dsh suffix starts the DeepSeek Harness flavor and -chamber the
+# OpenChamber flavor; both print their macOS URL after start (the dsh
+# first-auth token and the chamber UI password live in the startup logs:
+# `just logs <p>-dsh` / `just logs <p>-chamber`). -clean starts
+# ai-whiteboard. Refused while a live `shell` session of that flavor holds
+# the store — its container shares the up sandbox's inner-docker-data, and
+# two inner dockerds corrupt it.
 
-# up NAME[-dsh|-clean] [VM] — sandbox runs in the background; live context survives across days.
+# up NAME[-dsh|-chamber|-clean] [VM] — sandbox runs in the background; live context survives across days.
 [group('projects')]
 up name vm=vm_name:
     #!/bin/bash
@@ -436,19 +460,27 @@ up name vm=vm_name:
         echo "DSH web UI:  http://localhost:${port:-3080}"
         echo "first auth:  just logs {{name}} — open the /deepseek?token=… link it prints"
         ;;
+      *-chamber)
+        f="$HOME/ai-projects/${p%-chamber}/.sandbox.env"
+        port="$(sed -n 's/^CHAMBER_PORT=//p' "$f" 2>/dev/null | tail -1 \
+          | sed 's/[[:space:]]*#.*$//; s/^[[:space:]]*//; s/[[:space:]]*$//')"
+        echo "OpenChamber web UI:  http://localhost:${port:-3090}"
+        echo "UI password:         just logs {{name}} — the launcher prints it on every boot"
+        ;;
     esac
 
-# attach NAME[-dsh|-clean] [VM] — shell into a running sandbox; exit stops nothing.
+# attach NAME[-dsh|-chamber|-clean] [VM] — shell into a running sandbox; exit stops nothing.
 [group('projects')]
 attach name vm=vm_name:
     just -f {{justfile()}} compose {{vm}} {{name}} exec agent bash
 
-# The dsh web launcher prints its URL/token here on every boot. REFUSED
+# The dsh and chamber web launchers print their URL/token/password here on
+# every boot. REFUSED
 # without an up'd container: a live `just shell` session's log is the
 # raw TUI escape stream — it floods your terminal and can wedge the
 # keyboard protocol (docs/FAQ.md).
 
-# logs NAME[-dsh|-clean] [VM] [-f] — print a running sandbox's log; -f follows.
+# logs NAME[-dsh|-chamber|-clean] [VM] [-f] — print a running sandbox's log; -f follows.
 [group('projects')]
 logs name first="" second="":
     #!/bin/bash
@@ -490,13 +522,13 @@ logs name first="" second="":
     # comment there.
     just -f {{justfile()}} compose "$vm" {{name}} logs --tail 100 $follow agent
 
-# clean NAME[-dsh|-clean] [VM] — compose down for this flavor (containers, network, relays); volumes kept.
+# clean NAME[-dsh|-chamber|-clean] [VM] — compose down for this flavor (containers, network, relays); volumes kept.
 [group('projects')]
 clean name vm=vm_name:
     just -f {{justfile()}} sweep_relays {{vm}} {{name}}
     just -f {{justfile()}} compose {{vm}} {{name}} down
 
-# purge NAME[-dsh|-clean] [VM] — tier-2 reset for this flavor: wipe its volumes; prompts y/N.
+# purge NAME[-dsh|-chamber|-clean] [VM] — tier-2 reset for this flavor: wipe its volumes; prompts y/N.
 [group('projects')]
 purge name vm=vm_name:
     #!/bin/bash
@@ -559,7 +591,7 @@ activate vm=vm_name:
 # AND live `just shell` sessions. Conflict on a taken VM port → the
 # error suggests another Mac-side number.
 
-# expose NAME[-dsh|-clean] [HOST[:CONTAINER]] [VM] — forward one sandbox port to macOS localhost.
+# expose NAME[-dsh|-chamber|-clean] [HOST[:CONTAINER]] [VM] — forward one sandbox port to macOS localhost.
 [group('projects')]
 expose name spec="" vm=vm_name:
     #!/bin/bash
@@ -647,7 +679,7 @@ expose name spec="" vm=vm_name:
 #   just unexpose test          every relay of that flavor
 #   just unexpose --all         every relay on the VM ("start clean")
 
-# unexpose NAME[-dsh|-clean] [HOST[:CONTAINER]] [VM] — release relays; `--all` = every relay on the VM.
+# unexpose NAME[-dsh|-chamber|-clean] [HOST[:CONTAINER]] [VM] — release relays; `--all` = every relay on the VM.
 [group('projects')]
 unexpose name spec="" vm=vm_name:
     #!/bin/bash
@@ -718,7 +750,7 @@ unexpose name spec="" vm=vm_name:
 # (no VM roundtrip). The first-auth token is NOT here — it lives in the
 # startup logs: `just logs <p>-dsh`.
 
-# dsh-url NAME[-dsh|-clean] — print the project's plain DSH macOS URL.
+# dsh-url NAME[-dsh|-chamber|-clean] — print the project's plain DSH macOS URL.
 [group('projects')]
 dsh-url name:
     #!/bin/bash

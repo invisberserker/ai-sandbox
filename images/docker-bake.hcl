@@ -11,11 +11,15 @@
 # below). Edit manually any time; the file is the contract — keep the
 # `variable "X" { default = "..." }` shape: bump.sh rewrites by pattern.
 #
-# Three flavor images, identical toolchains; two carry one agent CLI each,
-# one carries none (see Dockerfile):
+# Four flavor images, identical toolchains; three carry one agent stack
+# each, one carries none (see Dockerfile):
 #   ai-opencode     bare project name; OpenCode TUI + baked opencode.json
 #                    (DeepSeek default + OpenCode Go endpoint-overrides)
 #   ai-deepseek     -dsh suffix; DeepSeek Harness web UI + baked web profile
+#   ai-chamber      -chamber suffix; OpenChamber web workspace (independent
+#                    MIT GUI around the OpenCode engine; @openchamber/web
+#                    bundles its matching OpenCode server) + the SAME baked
+#                    opencode.json as the opencode flavor
 #   ai-whiteboard   -clean suffix; NO agent CLI — full toolchains + utils,
 #                    for working with any agent ad-hoc (npx …, uv tool
 #                    install …, or download whatever the task needs)
@@ -85,6 +89,14 @@ variable "OPENCODE_VERSION" {
 variable "DSH_VERSION" {
   default = "0.2.2-rc.5" # upstream "latest" dist-tag is itself an rc — accepted
 }
+# OpenChamber (the chamber flavor) is a single pin for TWO pieces: the
+# OpenChamber web workspace AND the OpenCode server it bundles — its
+# managed engine moves with @openchamber/web, not with OPENCODE_VERSION
+# above (which governs only the opencode TUI flavor). Node ≥ 24.14
+# required; the pinned Node LTS in this file satisfies it.
+variable "OPENCHAMBER_VERSION" {
+  default = "2.9.0"
+}
 
 # --- shared args (everything below needs the pinned base ref) --------------------
 shared_base = {
@@ -135,9 +147,16 @@ target "deepseek" {
   tags = ["ai-deepseek:latest", "ai-deepseek:${IMAGE_TAG}"]
 }
 
-# `just build` builds all three flavors. whiteboard is the shared toolchains
-# stage itself (zero marginal cost beyond its tag); the two agent tails
+target "chamber" {
+  dockerfile = "Dockerfile"
+  target     = "chamber"
+  args       = merge(shared_base, shared_common, shared_toolchains, { OPENCHAMBER_VERSION = "${OPENCHAMBER_VERSION}" })
+  tags = ["ai-chamber:latest", "ai-chamber:${IMAGE_TAG}"]
+}
+
+# `just build` builds all four flavors. whiteboard is the shared toolchains
+# stage itself (zero marginal cost beyond its tag); the three agent tails
 # stack on top of the same layers.
 group "default" {
-  targets = ["base", "whiteboard", "opencode", "deepseek"]
+  targets = ["base", "whiteboard", "opencode", "deepseek", "chamber"]
 }

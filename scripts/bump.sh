@@ -2,7 +2,7 @@
 # =============================================================================
 # bump.sh — refresh version pins in images/docker-bake.hcl from upstream.
 #
-#   scripts/bump.sh --agents      # the two agent CLIs — the weekly habit
+#   scripts/bump.sh --agents      # the three agent CLIs — the weekly habit
 #   scripts/bump.sh --toolchains  # node/fnm/typescript, uv, go, rust,
 #                                 # cargo-binstall, base digest
 #   scripts/bump.sh --all
@@ -91,8 +91,12 @@ want() { # want <var> <resolved-value-or-empty>
 case "$MODE" in
   --agents|--all)
     echo "resolving agent CLI versions (one per flavor)..."
-    want OPENCODE_VERSION    "$(npm_latest @opencode/cli || true)"
+    want OPENCODE_VERSION     "$(npm_latest @opencode/cli || true)"
     want DSH_VERSION         "$(npm_latest @deepseek-ai/dsh || true)"
+    # One pin for the chamber flavor's whole stack: @openchamber/web
+    # bundles its matching OpenCode server (OPENCODE_VERSION above governs
+    # only the opencode TUI flavor).
+    want OPENCHAMBER_VERSION "$(npm_latest @openchamber/web || true)"
     ;;
 esac
 case "$MODE" in

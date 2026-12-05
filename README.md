@@ -51,14 +51,15 @@ Full rationale, trade-offs and the alternatives that were rejected
 
 ## Flavors
 
-Three image flavors, **identical toolchains** (node/typescript, rust,
+Four image flavors, **identical toolchains** (node/typescript, rust,
 python, go + the usual utils: jq, tmux, ripgrep, fd, fzf, bat, git, inner
-docker) — two carry an agent CLI, one carries none:
+docker) — three carry an agent stack, one carries none:
 
 | Flavor | Suffix | Agent | Default provider (via gateway) |
 | --- | --- | --- | --- |
 | `ai-opencode` | — | OpenCode TUI | DeepSeek official (baked default); OpenCode Go available |
 | `ai-deepseek` | `-dsh` | DeepSeek Harness (dsh) web UI | DeepSeek official API; OpenCode Go available (catalog route) |
+| `ai-chamber` | `-chamber` | OpenChamber web workspace (bundles the OpenCode engine) | DeepSeek official (same baked config as `ai-opencode`); OpenCode Go available |
 | `ai-whiteboard` | `-clean` | — none — | any, ad-hoc (npx/uv/curl whatever the task needs) |
 
 DeepSeek official is the baked default for `ai-opencode`: the config
@@ -71,13 +72,24 @@ its catalog `opencode-go` route rides `/opencode-go` (the image build
 rewrites pi-ai's absolute base URLs onto it), so OpenCode Go is
 selectable in DSH too while the sandbox holds only dummies.
 
+The chamber flavor is the third consumer of the same two routes. It is
+an independent MIT web workspace (openchamber.dev) around the OpenCode
+engine — not a fork — and `@openchamber/web` bundles its matching
+OpenCode server, so one pin (`OPENCHAMBER_VERSION`) governs the whole
+stack. Its engine reads the same baked `opencode.json` endpoint
+overrides, so DeepSeek + OpenCode Go are gateway-routed and dummy-keyed
+exactly like the TUI flavor; browser + PWA + mobile pairing ride on top
+(see GUI ergonomics below). Where `-dsh` gives you DeepSeek's own web
+harness, `-chamber` gives you the OpenCode engine with a web face —
+same project dir, same keys posture, pick per project or run both.
+
 **Flavors are per-invocation, not per-project**: the flavor is a suffix
 on the project name — `just up proj-alpha` runs the OpenCode sandbox,
 `just up proj-alpha-dsh` the DeepSeek Harness one, `just up
-proj-alpha-clean` the agent-free whiteboard one, all mounting the same
-`~/ai-projects/proj-alpha` dir. They coexist as separate compose
-projects (disjoint containers, volumes, networks); `.sandbox.env` stays
-one flavor-agnostic file.
+proj-alpha-chamber` the OpenChamber one, `just up proj-alpha-clean` the
+agent-free whiteboard, all mounting the same `~/ai-projects/proj-alpha`
+dir. They coexist as separate compose projects (disjoint containers,
+volumes, networks); `.sandbox.env` stays one flavor-agnostic file.
 
 The OpenCode flavor is also the base harness for third-party providers:
 use OpenCode's native provider catalog with direct BYOK, or add a
@@ -110,6 +122,9 @@ just up proj-alpha            # then re-enter any day: just attach proj-alpha
 
 # DeepSeek Harness web UI — another flavor on the SAME project dir
 just up proj-alpha-dsh        # prints http://localhost:3080
+
+# OpenChamber web workspace (OpenCode engine) — the third agent flavor
+just up proj-alpha-chamber    # prints http://localhost:3090 + the password hint
 ```
 
 The VM is named `ai-box` by default. Prefer your own name? Name it at
@@ -126,19 +141,19 @@ takes the name as its trailing argument
 Inside an OpenCode sandbox you land in `/workspace` (the project dir,
 live-synced from the Mac) with `opencode` and every toolchain on PATH.
 `docker` / `docker compose` work against the sandbox's private daemon.
-The DSH flavor starts the DeepSeek Harness web UI inside the same kind of
+The DSH and chamber flavors start their web UIs inside the same kind of
 sandbox; open the printed localhost URL in your Mac browser. The VM stays
-agent-less in both cases.
+agent-less in all cases.
 
 ## Daily use
 
 | Task | Command |
 | --- | --- |
-| See what projects and sandboxes exist | `just ls` (tree: projects, used flavors, live states) |
-| Open a project for work (stays running) | `just up proj-alpha` — opencode / `just up proj-alpha-dsh` — deepseek |
-| Get back into it — same container, any day | `just attach proj-alpha` (or `proj-alpha-dsh`) |
+| See what projects and sandboxes exist | `just ls` (tree: projects, used flavors, live states, web UI URLs) |
+| Open a project for work (stays running) | `just up proj-alpha` — opencode / `just up proj-alpha-dsh` — deepseek / `just up proj-alpha-chamber` — chamber |
+| Get back into it — same container, any day | `just attach proj-alpha` (or `-dsh` / `-chamber`) |
 | One-off task in a closed project | `just shell proj-alpha` (refused while that flavor is up) |
-| Print a sandbox's log (dsh URL/token) | `just logs proj-alpha-dsh` (add `-f` to follow live) |
+| Print a sandbox's log (web UI password/token) | `just logs proj-alpha-dsh` / `just logs proj-alpha-chamber` (add `-f` to follow live) |
 | Reach a sandbox port on the Mac | opt-in window (`SANDBOX_PORTS=1` in `.sandbox.env`) or `just expose proj-alpha 3000` |
 | See what's listening / release ports | `just expose proj-alpha` / `just unexpose proj-alpha` / `just unexpose --all` |
 | Print a DSH URL | `just dsh-url proj-alpha` |
@@ -148,7 +163,7 @@ agent-less in both cases.
 | Update gateway keys | `just seed-secrets` |
 | Apply gateway route edits | `just gateway-reload` |
 | Health check | `just verify` / `just status` |
-| Reset one flavor | `just clean <name>[-dsh|-clean]` (keep data) / `just purge <name>[-dsh|-clean]` (wipe) |
+| Reset one flavor | `just clean <name>[-dsh|-chamber|-clean]` (keep data) / `just purge <name>[-dsh|-chamber|-clean]` (wipe) |
 | Rebuild the VM | `just vm-rebuild` |
 | Custom or second VM name | append it: `just up proj-alpha my-box` — or set `VM_NAME` once in `.just.env` |
 
@@ -168,8 +183,26 @@ look similar — is documented in the command reference:
 - **DeepSeek Harness is a web app** — it runs inside the sandbox, and its
   port is published to macOS `localhost`. This is a first-class mode, not
   a workaround.
+- **OpenChamber is a web app too** — same shape, OpenCode engine: the
+  `-chamber` flavor serves the OpenChamber workspace (a PWA — the
+  browser's "Install" address-bar option works over localhost) on
+  `localhost:${CHAMBER_PORT}`. The launcher prints the UI password on
+  every boot (`just logs <p>-chamber`); set `CHAMBER_UI_PASSWORD` in
+  `.sandbox.env` for a stable one. Its mobile app pairs with the deployed
+  instance through OpenChamber's **outbound, end-to-end-encrypted relay**
+  (Settings → Remote Instances → Add a device → "Anywhere" scope) — the
+  sandbox keeps only an outbound connection, the relay can't read session
+  content, and per-device tokens are revocable. Direct same-Wi-Fi pairing
+  doesn't exist behind the Lima VM's NAT — the relay is the intended path.
 - **OpenCode is a TUI** — run it natively over ssh + tmux. That is its
-  intended form.
+  intended form. Its own browser access exists if you want it once in a
+  while: inside the sandbox, `opencode service set hostname 0.0.0.0`,
+  then from the Mac `just expose <p> 49374`, then `opencode pair --url
+  http://localhost:49374` prints one-time links (plus a QR for the phone —
+  `pair --remote` pairs from anywhere through OpenTunnel). The web client
+  is OpenCode's own app — fine for steering/approving, but the TUI flavor
+  has no equivalent of OpenChamber's workspace features; that's what
+  `-chamber` is for.
 - **Web UIs just work** — anything the agent serves on a port (vite,
   storybook, API docs) reaches your Mac's localhost via the opt-in window
   (`SANDBOX_PORTS=1` + `PORT_BASE`/`PORT_BASE_END` in the project's
@@ -187,17 +220,19 @@ look similar — is documented in the command reference:
 
 ```
 vm/ai-box.yaml           the Lima VM manifest (VM pins: sysbox, caddy, registry)
-images/Dockerfile        layered flavors: base→node-core→toolchains→{whiteboard,opencode,deepseek}
+images/Dockerfile        layered flavors: base→node-core→toolchains→{whiteboard,opencode,deepseek,chamber}
 images/docker-bake.hcl   every image pin, one file
-images/rootfs/           baked OpenCode config, DSH web profile, dsh-web launcher
+images/rootfs/           baked OpenCode config (opencode+chamber), DSH web profile, web-UI launchers
 sandbox/compose.sandbox.yaml per-project sandbox template (one file, every project & flavor)
 sandbox/compose.ports.yaml   opt-in dev-server window (SANDBOX_PORTS=1 in .sandbox.env)
 sandbox/compose.dsh.yaml     dsh override: DSH UI port + dsh-home volume
 sandbox/compose.dsh.ports.yaml  opt-in dsh dev window (same SANDBOX_PORTS switch)
+sandbox/compose.chamber.yaml  chamber override: OpenChamber UI port (state rides home volumes)
+sandbox/compose.chamber.ports.yaml  opt-in chamber dev window (same switch)
 sandbox/*.env.example        templates: .sandbox.env (knobs), .ai.env (container env)
 gateway/Caddyfile        protocol-blind credential gateway (OpenCode Go + DeepSeek)
-scripts/bump.sh          refresh version pins from upstream
-scripts/verify.sh        smoke tests: VM, images, sandbox semantics, three-flavor concurrency
+scripts/bump.sh          refresh version pins from upstream (three agent CLIs)
+scripts/verify.sh        smoke tests: VM, images, sandbox semantics, four-flavor concurrency
 scripts/seed-secrets.sh  install gateway keys from the Mac
 scripts/go-keepalive.sh  the OpenCode Go keepalive curl (run by `just activate`)
 docs/                    ARCHITECTURE / BOOTSTRAP / COMMANDS / UPDATES / SECURITY / RUNBOOK / AGENT-CONFIG / FAQ / ARCHIVE / OPENAI-PLUS

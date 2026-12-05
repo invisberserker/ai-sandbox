@@ -19,10 +19,10 @@ Tier 1  Lima VM "ai-box"  (vm/ai-box.yaml)
 
 Tier 2  Per-flavor sandboxes  (sandbox/compose.sandbox.yaml)
         sysbox-runc "system containers" — the ONLY place agents and
-        toolchains execute. One project dir can run up to three flavors
-        (`<name>`, `<name>-dsh`, `<name>-clean`) as separate compose
-        projects. Ephemeral root filesystems; state only in per-flavor
-        named volumes.
+        toolchains execute. One project dir can run up to four flavors
+        (`<name>`, `<name>-dsh`, `<name>-chamber`, `<name>-clean`) as
+        separate compose projects. Ephemeral root filesystems; state
+        only in per-flavor named volumes.
 ```
 
 ### Tier 0 boundary
@@ -100,22 +100,25 @@ situation.
 ## Image layering = update strategy
 
 Agent CLIs churn weekly; toolchains monthly; OS bases ~never. The stack
-ships three flavors — `ai-opencode` (bare name), `ai-deepseek` (`-dsh`),
-and `ai-whiteboard` (`-clean`) — with **identical toolchains**
-(node/typescript, rust, python, go); two carry one baked agent CLI,
-whiteboard is a clean slate (bring your own ad-hoc). Stages are ordered by
-churn so a volatile bump invalidates the least cache:
+ships four flavors — `ai-opencode` (bare name), `ai-deepseek` (`-dsh`),
+`ai-chamber` (`-chamber`), and `ai-whiteboard` (`-clean`) — with
+**identical toolchains** (node/typescript, rust, python, go); three
+carry one baked agent stack, whiteboard is a clean slate (bring your own
+ad-hoc). Stages are ordered by churn so a volatile bump invalidates the
+least cache:
 
 ```
 base          ubuntu digest-pinned, system tools, inner docker-ce, sysbox tweaks
   └ node-core     fnm + pinned Node LTS + tsc
       └ toolchains   rust (rustup+binstall) + python (uv+managed CPython) + go
           │          ↑ also shipped directly as ai-whiteboard (zero agents)
-          ├ opencode   OpenCode TUI + baked opencode.json (Go + DeepSeek) ← thin
-          └ deepseek   DeepSeek Harness web UI + baked web profile       ← volatile
+          ├ opencode   OpenCode TUI + baked opencode.json (Go + DeepSeek)  ← thin
+          ├ deepseek   DeepSeek Harness web UI + baked web profile          ← volatile
+          └ chamber    OpenChamber web workspace (bundled OpenCode engine,
+                       same baked opencode.json)                            ← volatile
 ```
 
-A `just bump-agents && just build` rebuilds only the two agent tails
+A `just bump-agents && just build` rebuilds only the three agent tails
 (~1 min each with warm cache); the heavy toolchains layer is shared
 beneath all flavors — including whiteboard, which IS that layer — and only
 moves on monthly toolchain bumps. Agents get no runtime
@@ -131,7 +134,8 @@ Two conventions matter if you edit the Dockerfile:
   `/root/.dsh`** — those are volume paths; image content there is hidden
   after the first mount (volume shadowing). All installers point at
   `/usr/local/...`. The one deliberate exception is provider *config* for
-  first-mount seeding: OpenCode's `opencode.json` and the DSH web profile.
+  first-mount seeding: OpenCode's `opencode.json` (opencode + chamber
+  flavors) and the DSH web profile.
 - **Build caches redirect to `/var/cache/build-targets`** (a volume on the
   VM's native ext4) via `CARGO_TARGET_DIR`, `GOCACHE`, `GOMODCACHE`,
   `npm_config_cache`, `UV_CACHE_DIR`. Never compile across the virtiofs
@@ -156,7 +160,8 @@ Two active routes, one per upstream:
   requires no gateway change. The OpenCode TUI points its catalog
   `opencode-go` provider at `/opencode-go/inference/go/v1`; the dsh web
   flavor reuses pi-ai's catalog provider, whose absolute base URLs the
-  image build rewrites onto the same route.
+  image build rewrites onto the same route; the chamber flavor's bundled
+  engine reads the same baked `opencode.json` override as the TUI.
 - `/deepseek/*` → `https://api.deepseek.com`. One route per upstream, not
   per harness: the DeepSeek Harness web flavor's OpenAI-compatible
   custom provider rides it, and so does the OpenCode flavor's baked
@@ -216,13 +221,13 @@ fetches by any project are served at local-disk speed. It also makes the
 post-`vm-rebuild` warm-up cheap, since the mirror's cache dies with the VM
 but refills once per image instead of once per project. Disk duplication
 per project-flavor remains by design — the isolation you bought — and
-`just purge <dead-project>[-dsh|-clean]` reclaims it.
+`just purge <dead-project>[-dsh|-chamber|-clean]` reclaims it.
 
 ## Ephemerality ladder
 
-1. **`just shell <p>[-dsh|-clean]`** — new container each run: OS-level
+1. **`just shell <p>[-dsh|-chamber|-clean]`** — new container each run: OS-level
    mutations (global packages, /etc, rogue cron) vanish; volumes persist.
-2. **`just purge <p>[-dsh|-clean]`** — also deletes that flavor's volumes
+2. **`just purge <p>[-dsh|-chamber|-clean]`** — also deletes that flavor's volumes
    (inner images, caches, agent state; the `-dsh` form includes the
    `dsh-home` volume).
 3. **`just nuke` / `vm-rebuild`** — VM deleted; survivors are exactly the

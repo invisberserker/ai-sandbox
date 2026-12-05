@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# =============================================================================
+# chamber-web — launch the OpenChamber web workspace inside a sysbox sandbox
+# =============================================================================
+# The VM stays agent-less: OpenChamber AND the OpenCode server it manages run
+# in the sandbox. The browser on macOS reaches this server through
+# sandbox/compose.chamber.yaml, which publishes 127.0.0.1:${CHAMBER_PORT} on
+# the VM; lima forwards that to macOS localhost.
+#
+# --host 0.0.0.0 is required for the published port: the publish DNATs to
+# the sandbox's bridge address, so a loopback-only listener is invisible
+# from the Mac (same rule as `vite --host` in the ports window). The ONLY
+# exposure is that published VM-loopback port, and the UI password gates it.
+#
+# UI password: CHAMBER_UI_PASSWORD (from the project's .sandbox.env via
+# compose interpolation) or a generated one, printed to stderr on every boot
+# so `just logs <p>-chamber` shows it. OpenChamber handles its own deeper
+# secrets internally: it rotates the password of its managed OpenCode server
+# (never typed by anyone) and persists its JWT secret under
+# ~/.config/openchamber on the home-config volume.
+# =============================================================================
+set -euo pipefail
+
+CONTAINER_PORT="${CHAMBER_CONTAINER_PORT:-3000}"
+PUBLIC_PORT="${CHAMBER_PORT:-3090}"
+
+PW="${CHAMBER_UI_PASSWORD:-}"
+if [ -z "$PW" ]; then
+  # base64 alphabet filtered to alphanumerics — no quoting hazards, no
+  # early-closed pipes: base64 consumes all of urandom's bytes first.
+  PW="$(head -c 24 /dev/urandom | base64 -w0 | tr -dc 'A-Za-z0-9')"
+fi
+
+printf '[chamber] listening on 0.0.0.0:%s, public http://localhost:%s/\n' \
+  "${CONTAINER_PORT}" "${PUBLIC_PORT}" >&2
+printf '[chamber] UI password: %s\n' "$PW" >&2
+
+exec openchamber --foreground \
+  --host 0.0.0.0 \
+  --port "${CONTAINER_PORT}" \
+  --ui-password "${PW}"

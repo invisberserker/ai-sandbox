@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 # =============================================================================
-# ai-sandbox images — three flavors, ALL toolchains each; two carry an agent
+# ai-sandbox images — four flavors, ALL toolchains each; three carry an agent
 # =============================================================================
 #   base        : OS + system tools + inner docker engine   (changes ~never)
 #   node-core   : fnm + pinned Node LTS + tsc    (changes ~quarterly)
@@ -8,13 +8,15 @@
 #                 ↑ shipped directly as ai-whiteboard (NO agent CLI)
 #   opencode    : OpenCode TUI — thin volatile tail (OpenCode Go via gateway)
 #   deepseek    : DeepSeek Harness (dsh) web UI — thin volatile tail
+#   chamber     : OpenChamber web workspace (OpenCode engine) — thin volatile
+#                 tail
 #
 # Layer order IS the update strategy (docs/UPDATES.md): the agent CLI is the
 # most volatile thing in the stack, so each agent flavor is a tiny stage at
 # the very end of a fully shared chain. `just bump-agents && just build`
 # rebuilds each agent tail in ~1 minute; toolchains and below come free
 # from the layer cache. Every flavor contains the identical toolchain set
-# (node/typescript, rust, python, go) and system utils — the two agent
+# (node/typescript, rust, python, go) and system utils — the three agent
 # flavors differ ONLY in which agent CLI (and its provider config) is
 # installed; whiteboard carries none (bring your own agent ad-hoc).
 #
@@ -292,6 +294,11 @@ RUN npm install -g --no-fund --no-audit "@opencode/cli@${OPENCODE_VERSION}" \
 # persist on the volume afterwards. See docs/AGENT-CONFIG.md before
 # changing models. NOTE: a v1-format config (singular `provider` +
 # `options.*`) is silently IGNORED by v2 — keep this file in v2 shape.
+# The chamber flavor bakes this SAME file (its bundled OpenCode engine
+# reads the user config the same way), so the two stay one contract.
+# "update": "disable" is deliberate: the image PINS the CLI, so
+# in-sandbox update checks are noise + phone-home traffic — refreshing is
+# `just bump-agents && just build`, never an in-container upgrade.
 COPY rootfs/root/.config/opencode/opencode.json /root/.config/opencode/opencode.json
 
 # --- STAGE: deepseek flavor (DeepSeek Harness web UI) --------------------------------
@@ -344,3 +351,49 @@ COPY --chmod=0755 rootfs/usr/local/bin/dsh-web /usr/local/bin/dsh-web
 # the session process. `just attach`/`docker compose exec agent bash` gives
 # a shell alongside it.
 CMD ["/usr/local/bin/dsh-web"]
+
+# --- STAGE: chamber flavor (OpenChamber web workspace) -----------------------------
+# OpenChamber (openchamber.dev) is an independent MIT web/PWA workspace
+# AROUND the OpenCode engine — not an opencode fork. @openchamber/web
+# bundles the matching OpenCode server (its managed child process), so ONE
+# pin (OPENCHAMBER_VERSION) governs the whole stack; the bare `opencode`
+# TUI stays the opencode flavor's business. It runs INSIDE the sysbox
+# sandbox like the dsh flavor — the VM stays agent-less; the browser on
+# macOS reaches it through the chamber port override (compose.chamber.yaml
+# + `just up <project>-chamber`).
+#
+# Provider wiring reuses the opencode flavor's config VERBATIM: OpenChamber
+# models config exactly like OpenCode does — user config (~/.config/opencode/
+# opencode.json, layered under its own per-instance plugin config), project
+# config, models.dev catalog. The baked endpoint overrides point every
+# provider request at the credential gateway (deepseek + opencode-go); the
+# dummy keys arrive via compose env like in every other flavor. OpenChamber
+# also exposes Settings → Providers → "Other / Custom" for ad-hoc
+# OpenAI-compatible routes, which can point at gateway routes the same way.
+#
+# /root/.config is the seeded home-config volume (compose.sandbox.yaml):
+# Docker seeds a fresh flavor volume with the baked file on first mount;
+# user edits persist. OpenChamber's own state (~/.config/openchamber) and
+# the engine's sessions (~/.local/share/opencode) ride the standard
+# home-config/home-local volumes — no flavor-specific volume needed.
+#
+# npm 12 note: keep the plain `npm install -g` (same contract as the other
+# agent stages). Its install-scripts governance runs direct-dep postinstall
+# scripts (only warns) and blocks only TRANSITIVE scripts —
+# @openchamber/web's native deps (node-pty, @parcel/watcher) ship prebuilt
+# binaries, so nothing needs a script. The node-pty require() below makes a
+# future prebuildless release fail the BUILD loudly instead of breaking
+# terminals at runtime.
+FROM toolchains AS chamber
+ARG OPENCHAMBER_VERSION=unknown
+RUN set -eux; \
+    npm install -g --no-fund --no-audit "@openchamber/web@${OPENCHAMBER_VERSION}"; \
+    npm cache clean --force; \
+    node -e 'const pty = require(require("node:path").join(process.argv[1], "@openchamber/web", "node_modules", "node-pty")); if (typeof pty.spawn !== "function") { process.exit(1) }' "$(npm root -g)"; \
+    openchamber --version
+COPY rootfs/root/.config/opencode/opencode.json /root/.config/opencode/opencode.json
+COPY --chmod=0755 rootfs/usr/local/bin/chamber-web /usr/local/bin/chamber-web
+# The entrypoint still supervises the inner dockerd; this CMD runs the
+# OpenChamber web workspace as the session process. `just attach`/`docker
+# compose exec agent bash` gives a shell alongside it.
+CMD ["/usr/local/bin/chamber-web"]

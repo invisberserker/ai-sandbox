@@ -1,6 +1,6 @@
 # Agent CLI configuration
 
-How the two agent flavors reach their providers through the credential
+How the three agent flavors reach their providers through the credential
 gateway. The gateway is **protocol-blind**: it strips a route prefix,
 forwards the rest of the path to one fixed upstream, and replaces the dummy
 `Authorization` value with the real key. It does not parse model ids or
@@ -62,7 +62,8 @@ configs:
       }
     }
   },
-  "model": "deepseek/deepseek-flash"
+  "model": "deepseek/deepseek-flash",
+  "update": "disable"
 }
 ```
 
@@ -74,6 +75,12 @@ standard environment variable — compose sets `OPENCODE_API_KEY` plus
 key material in the config file. `OPENCODE_API_KEY` is the one canonical
 name for both harnesses and both Console plans (pay-as-you-go and Go share
 the workspace key); the old `OPENCODE_GO_API_KEY` alias was removed.
+
+`"update": "disable"` turns off the CLI's update checks: the image pins
+the CLI, so an in-sandbox update notice would be noise (and phone-home
+traffic) — refreshing is `just bump-agents && just build`, never an
+in-container upgrade. The chamber flavor bakes this same file, so its
+bundled engine gets the same treatment.
 
 Use `/models` in the TUI to pick any Go model — or any catalog DeepSeek
 model, which rides the `/deepseek` route (below).
@@ -307,6 +314,88 @@ project directory on the Mac bind-mounted into the sandbox.
 DSH is meant to run in the sandbox. Running it on macOS directly would
 bypass the sysbox boundary; the gateway would still protect the DeepSeek
 key, but the agent would have macOS filesystem access. Use the flavor.
+
+## Flavor: chamber (`ai-chamber`, `-chamber` suffix)
+
+This is the **OpenChamber web workspace** (openchamber.dev — an
+independent MIT project, not an opencode fork) running inside a sysbox
+sandbox, with the **OpenCode engine bundled by `@openchamber/web`**. One
+pin governs the whole stack: `OPENCHAMBER_VERSION` in
+`images/docker-bake.hcl` covers both the workspace and its bundled
+OpenCode server (the `OPENCODE_VERSION` pin belongs to the TUI flavor
+alone). The VM stays agent-less; the browser on macOS reaches the
+sandbox through a published port.
+
+### Start it
+
+```bash
+just new chamber-proj
+just up chamber-proj-chamber
+# prints http://localhost:3090 and the password hint
+```
+
+Open that URL in a browser on the Mac. The launcher
+(`/usr/local/bin/chamber-web`) prints the UI password on every boot —
+`just logs chamber-proj-chamber` shows it. Set `CHAMBER_UI_PASSWORD` in
+the project's `.sandbox.env` for a stable password across container
+recreates. Each concurrent chamber project needs its own `CHAMBER_PORT`
+(3090, 3091, 3092, ...); the dev-server window (`CHAMBER_PORT_BASE`)
+is opt-in with `SANDBOX_PORTS=1` and needs its own range. Other flavors
+ignore both.
+
+The browser can install the workspace as a **PWA** (address-bar
+"Install" — localhost is a secure context). OpenChamber's mobile apps
+pair through its **outbound, end-to-end-encrypted relay**: Settings →
+Remote Instances → Connect to this server → Add a device → "Anywhere"
+scope. The sandbox holds only an outbound connection; the relay cannot
+read session content, and per-device tokens are revocable in the same
+settings. Direct LAN pairing doesn't exist behind the Lima VM's NAT —
+"Anywhere" (relay) is the intended scope. A self-hosted relay is
+possible via `OPENCHAMBER_RELAY_URL` in the project's `.ai.env` if you
+want zero vendor-relay metadata; the default relay sees only encrypted
+frames and connection times.
+
+### Provider wiring
+
+Identical file, identical trick as the opencode flavor: the image bakes
+the same `opencode.json` (endpoint overrides onto the two gateway
+routes), `/root/.config/opencode/opencode.json`, and the seeded
+home-config volume carries it into fresh projects. OpenChamber models
+config exactly like OpenCode — its bundled server reads the user config
+(`~/.config/opencode/opencode.json`) layered under its own per-instance
+plugin config, plus project-level `opencode.json(c)` if a repo ships
+one. In the UI the two routes appear as the usual providers:
+
+- **DeepSeek (gateway)** — the baked `deepseek` override, default model
+  `deepseek/deepseek-flash`, dummy `DEEPSEEK_API_KEY` swapped for
+  `REAL_DEEPSEEK_API_KEY` in transit.
+- **OpenCode Go (gateway)** — the baked `opencode-go` override, models
+  from OpenCode's catalog, dummy `OPENCODE_API_KEY` swapped in transit.
+
+Ad-hoc OpenAI-compatible providers work through Settings → Providers →
+"Other / Custom" — point the base URL at a gateway route (see the
+template in `gateway/Caddyfile`) and reference the dummy env var; never
+paste a real key into the sandbox.
+
+A rebuild refreshes the catalog and engine together: bump
+`OPENCHAMBER_VERSION` (`just bump-agents`) and `just build`. Do not
+adopt model lists into hand-written config — the same freeze-again
+rule as the other catalog routes.
+
+### Notes
+
+- The bundled engine's version is whatever `@openchamber/web` ships
+  (currently the 2.4.x line) — do not expect it to match `OPENCODE_VERSION`.
+- State layout: workspace config under `~/.config/openchamber`, engine
+  config under `~/.config/opencode`, sessions under
+  `~/.local/share/opencode` — all on the standard home-config/home-local
+  volumes, no flavor-specific volume. Re-seed the baked config by
+  removing the flavor's `home-config` volume (`just purge` wipes it).
+- Telemetry: like every flavor, `DO_NOT_TRACK=1` is baked into the
+  compose environment — OpenChamber's documented opt-out for its
+  anonymous usage reports and update checks.
+- Running OpenChamber on macOS directly would bypass the sysbox
+  boundary. Use the flavor.
 
 ## Flavor: whiteboard (`ai-whiteboard`, `-clean` suffix)
 

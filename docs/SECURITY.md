@@ -91,6 +91,34 @@ lima forwards it to macOS `localhost`. The VM remains agent-less.
   not add authentication by itself. If DSH prints a runtime token/URL,
   use it.
 
+### OpenChamber web UI
+
+The chamber flavor runs the OpenChamber workspace (plus the OpenCode
+server it manages) **inside the sysbox sandbox**, same posture: the port
+is published on the VM loopback (`127.0.0.1:${CHAMBER_PORT}`), lima
+forwards it to macOS `localhost`, and the VM stays agent-less.
+
+- The launcher binds `0.0.0.0` INSIDE the sandbox (required for the
+  published port — loopback-only listeners are invisible through the
+  DNAT), so the UI password is mandatory and always set: generated per
+  boot and printed to the startup log (`just logs <p>-chamber`), or a
+  stable one via `CHAMBER_UI_PASSWORD` in `.sandbox.env`.
+- OpenChamber rotates and holds its bundled OpenCode server's password
+  itself (never typed by anyone) and persists its JWT secret under
+  `~/.config/openchamber` on the home-config volume.
+- **Mobile pairing rides OpenChamber's relay, and the relay cannot read
+  the traffic**: the sandbox keeps a single OUTBOUND connection; devices
+  and server agree on keys directly; the (default vendor-run) relay
+  forwards sealed frames and sees only connection metadata. Per-device
+  tokens are revocable in Settings → Remote Instances. A self-hosted
+  relay (`OPENCHAMBER_RELAY_URL` in the project's `.ai.env`) removes the
+  vendor-metadata share entirely; the relay software is FSL-1.1
+  source-available. Direct same-Wi-Fi pairing does not exist behind the
+  Lima VM's NAT — the relay is the intended path.
+- Browser/PWA access over the published localhost port is plain HTTP
+  local-loopback, same trust level as the DSH UI: protect the Mac
+  account; `just clean <p>-chamber` when not in use.
+
 ### Subscription OAuth (archived)
 
 The shared `ai-identity` volume for Claude Code / Codex subscription

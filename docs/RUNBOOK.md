@@ -20,9 +20,10 @@ Read this before debugging any port.
     `SANDBOX_PORTS=1` + `PORT_BASE`/`PORT_BASE_END` in the project's
     `.sandbox.env` — the Justfile merges `sandbox/compose.ports.yaml` on
     `just up`, publishing your window AS-IS (sandbox port N → Mac
-    localhost:N). The DSH UI is always published; with the same switch
-    on, the `-dsh` flavor replaces the base window with its own
-    (`DSH_PORT_BASE`), so both flavors of one dir coexist.
+    localhost:N). The DSH and OpenChamber UIs are always published; with
+    the same switch on, the `-dsh`/`-chamber` flavors replace the base
+    window with their own (`DSH_PORT_BASE`/`CHAMBER_PORT_BASE`), so all
+    flavors of one dir coexist.
   - **ad-hoc relay** (any port, any time, live `shell` sessions too):
     `just expose <name> [HOST:CONTAINER]` — a throwaway socat relay on
     the project's own network, targeting the compose service name (a
@@ -38,9 +39,13 @@ Read this before debugging any port.
   the window, a binding address, or an un-exposed port. Dev servers must
   bind `0.0.0.0` inside the sandbox (`vite --host`) — loopback-only
   listeners are invisible to any publish or relay.
-- DSH is its own case: `just up <p>-dsh` publishes
-  `127.0.0.1:${DSH_PORT}:3080` on the VM, which lima forwards to macOS
-  `localhost:${DSH_PORT}`.
+- The web-UI flavors are their own case: `just up <p>-dsh` publishes
+  `127.0.0.1:${DSH_PORT}:3080` and `just up <p>-chamber` publishes
+  `127.0.0.1:${CHAMBER_PORT}:3000` on the VM, which lima forwards to
+  macOS `localhost:${DSH_PORT}` / `localhost:${CHAMBER_PORT}`. The
+  launchers bind the sandbox's non-loopback address (chamber:
+  `0.0.0.0:3000`) so the DNAT can reach them — the UIs are gated (dsh:
+  boot token; chamber: UI password in `just logs <p>-chamber`).
 
 **Worked example — fullstack web app, both flavors up.** Project
 `webapp`, vite on sandbox :5173, API on :5174. In `webapp/.sandbox.env`:
@@ -99,7 +104,7 @@ The entrypoint prints `[sandbox-init] ERROR ... Log tail:` — read it.
   the same store. The `shell` recipe refuses to start while that flavor
   is `up` (or a forgotten `shell` session still holds the store) — the
   guard exists to prevent exactly this. If you hit it via raw docker
-  anyway: `just purge <p>[-dsh|-clean]`. Painful once, then never again.
+  anyway: `just purge <p>[-dsh|-chamber|-clean]`. Painful once, then never again.
 
 ## DNS: nested containers can't resolve
 
@@ -425,7 +430,7 @@ du -sh /mnt/projects/*                              # source (should be small �
                                                     #  node_modules in the tree)
 ```
 
-Fixes: `just clean <stale-project>[-dsh|-clean]` (or `purge` if the
+Fixes: `just clean <stale-project>[-dsh|-chamber|-clean]` (or `purge` if the
 project-flavor is dead), `docker image prune` on the VM. The build-cache
 redirect exists so
 `target/` and `node_modules` DON'T land in the Mac tree — if they do,
@@ -477,8 +482,8 @@ Reading a stuck boot (things the probe clock won't tell you):
 
 ## Escalation ladder (when something is deeply wedged)
 
-1. `just clean <p>[-dsh|-clean]` → retry `shell`
-2. `just purge <p>[-dsh|-clean]` → retry (drops inner images/caches/agent
+1. `just clean <p>[-dsh|-chamber|-clean]` → retry `shell`
+2. `just purge <p>[-dsh|-chamber|-clean]` → retry (drops inner images/caches/agent
    state; the -dsh form also drops dsh-home)
 3. fallback runtime profile (see above) for *that project*
 4. `just vm-rebuild`
