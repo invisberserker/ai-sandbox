@@ -9,6 +9,7 @@
 #   just new proj-alpha && just up proj-alpha
 #   just new web-proj  && just up web-proj-dsh      (DeepSeek web UI)
 #   just new web-proj  && just up web-proj-chamber  (OpenChamber web UI)
+#   just new tools     && just up tools-pi          (Pi coding agent TUI)
 #   just new tools     && just up tools-clean       (no agent CLI)
 # Weekly:   just bump-agents && just build && just verify
 # Idle AM:  just activate            (OpenCode Go keepalive: dad-joke ping)
@@ -16,8 +17,9 @@
 #
 # FLAVORS: every project verb takes the project name with an optional
 # flavor suffix — `test` (OpenCode TUI), `test-dsh` (DeepSeek Harness),
-# `test-chamber` (OpenChamber web workspace, OpenCode engine), `test-clean`
-# (ai-whiteboard, no agent CLI). All mount the same ~/ai-projects/test dir;
+# `test-chamber` (OpenChamber web workspace, OpenCode engine), `test-pi`
+# (Pi coding agent TUI), `test-clean` (ai-whiteboard, no agent CLI). All
+# mount the same ~/ai-projects/test dir;
 # the suffix namespaces containers/volumes/networks (the compose project
 # name) and selects the image. Same flavor twice concurrently is refused
 # where it would corrupt (`shell` vs `up`).
@@ -64,8 +66,9 @@ sweep_relays vm project:
 
 # internal: docker compose against a project sandbox. The project arg may
 # carry a flavor suffix: `-dsh` selects the DeepSeek Harness override and
-# image, `-chamber` the OpenChamber override and image, `-clean`
-# ai-whiteboard, and the bare name is OpenCode. The DIR is always the bare
+# image, `-chamber` the OpenChamber override and image, `-pi` the Pi
+# override and image, `-clean` ai-whiteboard, and the bare name is
+# OpenCode. The DIR is always the bare
 # name. This recipe runs on the MAC (guards check ~/ai-projects, the mount
 # source); docker compose itself runs in the VM via limactl shell.
 # --project-directory is explicit so bind mounts resolve against the
@@ -73,7 +76,9 @@ sweep_relays vm project:
 # File ORDER matters: compose.ports.yaml (only when SANDBOX_PORTS=1) comes
 # BEFORE compose.dsh.yaml / compose.chamber.yaml, whose `ports: !override`
 # REPLACES the opencode window. The dsh/chamber dev windows are their own
-# opt-in files, merged LAST. That order relies on docker compose >= 2.24
+# opt-in files, merged LAST. compose.pi.yaml carries no `ports:` key (pi
+# is a TUI), so the plain opencode window passes through it untouched.
+# That order relies on docker compose >= 2.24
 # (the same floor as env_file `required: false` in compose.sandbox.yaml).
 [private]
 compose vm project *args:
@@ -83,6 +88,7 @@ compose vm project *args:
     case "$p" in
       *-dsh)     base="${p%-dsh}";     flavor="deepseek" ;;
       *-chamber) base="${p%-chamber}"; flavor="chamber" ;;
+      *-pi)      base="${p%-pi}";      flavor="pi" ;;
       *-clean)   base="${p%-clean}";   flavor="whiteboard" ;;
       *)         base="$p";            flavor="opencode" ;;
     esac
@@ -115,6 +121,9 @@ compose vm project *args:
         if [ "$ports_on" = "1" ]; then
             files="$files -f {{repo_in_vm}}/sandbox/compose.chamber.ports.yaml"
         fi
+    fi
+    if [ "$flavor" = "pi" ]; then
+        files="$files -f {{repo_in_vm}}/sandbox/compose.pi.yaml"
     fi
     # A FOLLOWING log stream is infinite by design. Ctrl+C travels through
     # the ssh pty as the remote side exiting 130 — the follow's intended
@@ -227,12 +236,12 @@ status name=vm_name:
           'docker --version; dpkg -s sysbox-ce 2>/dev/null | grep ^Version; docker info 2>/dev/null | grep -i "^ *Runtimes:"'
         echo "-- local images --"
         limactl shell {{name}} -- bash -lc \
-          'docker images | grep -E "ai-(base|whiteboard|opencode|deepseek)" || echo "  (none — run: just build)"'
+          'docker images | grep -E "ai-(base|whiteboard|opencode|deepseek|chamber|pi)" || echo "  (none — run: just build)"'
     fi
 
 # ─── images ───────────────────────────────────────────────────────────────────
 
-# build [VM] — build ai-base + the four flavor images.
+# build [VM] — build ai-base + the five flavor images.
 [group('images')]
 build name=vm_name:
     just -f {{justfile()}} _bake default {{name}}
@@ -258,7 +267,7 @@ bump-agents:
 bump-all:
     bash "{{repo_dir}}/scripts/bump.sh" --all
 
-# verify [VM] — smoke-test the VM, images, sandbox semantics, and four-flavor concurrency.
+# verify [VM] — smoke-test the VM, images, sandbox semantics, and five-flavor concurrency.
 [group('images')]
 verify name=vm_name:
     limactl shell {{name}} -- bash {{repo_in_vm}}/scripts/verify.sh
@@ -324,11 +333,12 @@ ls vm=vm_name:
         fi
         if [ "$vm_ok" != 1 ]; then continue; fi
         used=0
-        for f in "" "-dsh" "-clean" "-chamber"; do
+        for f in "" "-dsh" "-chamber" "-pi" "-clean"; do
             case "$f" in
                 "")         label="opencode" ;;
                 "-dsh")     label="dsh" ;;
                 "-chamber") label="chamber" ;;
+                "-pi")      label="pi" ;;
                 *)          label="clean" ;;
             esac
             fname="${name}${f}"
@@ -367,9 +377,10 @@ ls vm=vm_name:
             # tree glyph: └─ on the flavor used last within this project
             later=""
             case "$f" in
-                "")    for g in -dsh -clean -chamber; do have "$volumes" "${name}${g}_inner-docker-data" && later=1; done ;;
-                "-dsh") for g in -clean -chamber; do have "$volumes" "${name}${g}_inner-docker-data" && later=1; done ;;
-                "-clean") have "$volumes" "${name}-chamber_inner-docker-data" && later=1 ;;
+                "")         for g in -dsh -chamber -pi -clean; do have "$volumes" "${name}${g}_inner-docker-data" && later=1; done ;;
+                "-dsh")     for g in -chamber -pi -clean; do have "$volumes" "${name}${g}_inner-docker-data" && later=1; done ;;
+                "-chamber") for g in -pi -clean; do have "$volumes" "${name}${g}_inner-docker-data" && later=1; done ;;
+                "-pi")      have "$volumes" "${name}-clean_inner-docker-data" && later=1 ;;
             esac
             if [ -n "$later" ]; then cg="├─"; else cg="└─"; fi
             printf '%s%s %-10s %s %-7s  %s%s\n' "$cbar" "${cg}" "$label" "$glyph" "$state" "$hint" "$extra"
@@ -391,7 +402,7 @@ new name:
         ''|*[!a-z0-9_-]*|[!a-z0-9]*)
             echo "project name '$p': start with a letter or digit; use lowercase letters, digits, - or _ (it is the compose project name)" >&2
             exit 1 ;;
-        *-dsh|*-chamber|*-clean)
+        *-dsh|*-chamber|*-pi|*-clean)
             suffix="${p##*-}"
             echo "project name '$p' ends in the reserved -$suffix flavor suffix — create the bare dir: just new ${p%-$suffix}, then: just up $p" >&2
             exit 1 ;;
@@ -407,11 +418,12 @@ new name:
     echo "enter with:   just up {{name}}          (OpenCode TUI; then: just attach {{name}})"
     echo "web UI:       just up {{name}}-dsh      (DeepSeek Harness; URL printed after start)"
     echo "web UI:       just up {{name}}-chamber  (OpenChamber, OpenCode engine; URL + password after start)"
+    echo "agent TUI:    just up {{name}}-pi       (Pi coding agent; run 'pi' inside)"
     echo "no agent:     just up {{name}}-clean    (ai-whiteboard toolchains)"
 
 # Long agent sessions: `just up` + `just attach` + tmux inside.
 
-# shell NAME[-dsh|-chamber|-clean] [VM] — one-off session; refused if any container of that flavor is running.
+# shell NAME[-dsh|-chamber|-pi|-clean] [VM] — one-off session; refused if any container of that flavor is running.
 [group('projects')]
 shell name vm=vm_name:
     #!/bin/bash
@@ -432,12 +444,14 @@ shell name vm=vm_name:
 # The -dsh suffix starts the DeepSeek Harness flavor and -chamber the
 # OpenChamber flavor; both print their macOS URL after start (the dsh
 # first-auth token and the chamber UI password live in the startup logs:
-# `just logs <p>-dsh` / `just logs <p>-chamber`). -clean starts
+# `just logs <p>-dsh` / `just logs <p>-chamber`). -pi starts the Pi
+# coding-agent TUI flavor (like the bare OpenCode flavor, it prints no
+# URL — run `pi` inside the sandbox). -clean starts
 # ai-whiteboard. Refused while a live `shell` session of that flavor holds
 # the store — its container shares the up sandbox's inner-docker-data, and
 # two inner dockerds corrupt it.
 
-# up NAME[-dsh|-chamber|-clean] [VM] — sandbox runs in the background; live context survives across days.
+# up NAME[-dsh|-chamber|-pi|-clean] [VM] — sandbox runs in the background; live context survives across days.
 [group('projects')]
 up name vm=vm_name:
     #!/bin/bash
@@ -469,7 +483,7 @@ up name vm=vm_name:
         ;;
     esac
 
-# attach NAME[-dsh|-chamber|-clean] [VM] — shell into a running sandbox; exit stops nothing.
+# attach NAME[-dsh|-chamber|-pi|-clean] [VM] — shell into a running sandbox; exit stops nothing.
 [group('projects')]
 attach name vm=vm_name:
     just -f {{justfile()}} compose {{vm}} {{name}} exec agent bash
@@ -480,7 +494,7 @@ attach name vm=vm_name:
 # raw TUI escape stream — it floods your terminal and can wedge the
 # keyboard protocol (docs/FAQ.md).
 
-# logs NAME[-dsh|-chamber|-clean] [VM] [-f] — print a running sandbox's log; -f follows.
+# logs NAME[-dsh|-chamber|-pi|-clean] [VM] [-f] — print a running sandbox's log; -f follows.
 [group('projects')]
 logs name first="" second="":
     #!/bin/bash
@@ -522,13 +536,13 @@ logs name first="" second="":
     # comment there.
     just -f {{justfile()}} compose "$vm" {{name}} logs --tail 100 $follow agent
 
-# clean NAME[-dsh|-chamber|-clean] [VM] — compose down for this flavor (containers, network, relays); volumes kept.
+# clean NAME[-dsh|-chamber|-pi|-clean] [VM] — compose down for this flavor (containers, network, relays); volumes kept.
 [group('projects')]
 clean name vm=vm_name:
     just -f {{justfile()}} sweep_relays {{vm}} {{name}}
     just -f {{justfile()}} compose {{vm}} {{name}} down
 
-# purge NAME[-dsh|-chamber|-clean] [VM] — tier-2 reset for this flavor: wipe its volumes; prompts y/N.
+# purge NAME[-dsh|-chamber|-pi|-clean] [VM] — tier-2 reset for this flavor: wipe its volumes; prompts y/N.
 [group('projects')]
 purge name vm=vm_name:
     #!/bin/bash
@@ -591,7 +605,7 @@ activate vm=vm_name:
 # AND live `just shell` sessions. Conflict on a taken VM port → the
 # error suggests another Mac-side number.
 
-# expose NAME[-dsh|-chamber|-clean] [HOST[:CONTAINER]] [VM] — forward one sandbox port to macOS localhost.
+# expose NAME[-dsh|-chamber|-pi|-clean] [HOST[:CONTAINER]] [VM] — forward one sandbox port to macOS localhost.
 [group('projects')]
 expose name spec="" vm=vm_name:
     #!/bin/bash
@@ -679,7 +693,7 @@ expose name spec="" vm=vm_name:
 #   just unexpose test          every relay of that flavor
 #   just unexpose --all         every relay on the VM ("start clean")
 
-# unexpose NAME[-dsh|-chamber|-clean] [HOST[:CONTAINER]] [VM] — release relays; `--all` = every relay on the VM.
+# unexpose NAME[-dsh|-chamber|-pi|-clean] [HOST[:CONTAINER]] [VM] — release relays; `--all` = every relay on the VM.
 [group('projects')]
 unexpose name spec="" vm=vm_name:
     #!/bin/bash
@@ -742,7 +756,7 @@ unexpose name spec="" vm=vm_name:
         limactl shell "$vm" -- bash -lc "if docker ps -aq --filter name=\"^{{name}}-expose-$key$\" | grep -q .; then docker rm -f {{name}}-expose-$key >/dev/null; echo \"released {{name}} claim on :$key\"; else echo \"no relay: {{name}}-expose-$key\"; fi"
     fi
 
-# ─── web flavors ───────────────────────────────────────────────────────────────
+# ─── web flavors (+ pi) ────────────────────────────────────────────────────────
 # The dsh and chamber flavors are suffixes, not verb families: `just up
 # <p>-dsh` / `just up <p>-chamber`, `just clean <p>-chamber`, `just logs
 # <p>-dsh` (first-auth token) / `just logs <p>-chamber` (UI password),
@@ -750,6 +764,9 @@ unexpose name spec="" vm=vm_name:
 # Where do you find the web URLs? `just ls` shows them per project (from
 # the flavor-agnostic .sandbox.env), and the verbs that own a moment in
 # time print them too: `up` after start, `logs` on every boot.
+# The pi flavor follows the same suffix model but is a TUI (like the
+# bare opencode flavor): `just up <p>-pi`, then run `pi` inside; no URL,
+# no password, nothing to print after start.
 
 # ─── secrets / gateway ────────────────────────────────────────────────────────
 

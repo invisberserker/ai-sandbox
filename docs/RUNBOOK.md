@@ -23,7 +23,8 @@ Read this before debugging any port.
     localhost:N). The DSH and OpenChamber UIs are always published; with
     the same switch on, the `-dsh`/`-chamber` flavors replace the base
     window with their own (`DSH_PORT_BASE`/`CHAMBER_PORT_BASE`), so all
-    flavors of one dir coexist.
+    flavors of one dir coexist (the `-pi` flavor, like the bare one,
+    keeps the base window).
   - **ad-hoc relay** (any port, any time, live `shell` sessions too):
     `just expose <name> [HOST:CONTAINER]` — a throwaway socat relay on
     the project's own network, targeting the compose service name (a
@@ -104,7 +105,7 @@ The entrypoint prints `[sandbox-init] ERROR ... Log tail:` — read it.
   the same store. The `shell` recipe refuses to start while that flavor
   is `up` (or a forgotten `shell` session still holds the store) — the
   guard exists to prevent exactly this. If you hit it via raw docker
-  anyway: `just purge <p>[-dsh|-chamber|-clean]`. Painful once, then never again.
+  anyway: `just purge <p>[-dsh|-chamber|-pi|-clean]`. Painful once, then never again.
 
 ## DNS: nested containers can't resolve
 
@@ -430,7 +431,7 @@ du -sh /mnt/projects/*                              # source (should be small �
                                                     #  node_modules in the tree)
 ```
 
-Fixes: `just clean <stale-project>[-dsh|-chamber|-clean]` (or `purge` if the
+Fixes: `just clean <stale-project>[-dsh|-chamber|-pi|-clean]` (or `purge` if the
 project-flavor is dead), `docker image prune` on the VM. The build-cache
 redirect exists so
 `target/` and `node_modules` DON'T land in the Mac tree — if they do,
@@ -482,9 +483,9 @@ Reading a stuck boot (things the probe clock won't tell you):
 
 ## Escalation ladder (when something is deeply wedged)
 
-1. `just clean <p>[-dsh|-chamber|-clean]` → retry `shell`
-2. `just purge <p>[-dsh|-chamber|-clean]` → retry (drops inner images/caches/agent
-   state; the -dsh form also drops dsh-home)
+1. `just clean <p>[-dsh|-chamber|-pi|-clean]` → retry `shell`
+2. `just purge <p>[-dsh|-chamber|-pi|-clean]` → retry (drops inner images/caches/agent
+   state; the -dsh form also drops dsh-home, the -pi form pi-home)
 3. fallback runtime profile (see above) for *that project*
 4. `just vm-rebuild`
 5. `limactl delete -f ai-box && just vm-up && just build` (same as 4;

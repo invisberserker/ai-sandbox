@@ -63,15 +63,15 @@ docker info | grep -A3 Runtimes   # inside the VM: sysbox-runc present
 ## 3. Build the images
 
 ```bash
-just build             # base + the four flavors: whiteboard, opencode, deepseek, chamber
+just build             # base + the five flavors: whiteboard, opencode, deepseek, chamber, pi
 just verify            # full smoke test — everything below should PASS
 ```
 
-`verify` checks the VM services, all four images (OpenCode, dsh,
-chamber, and the agent-free whiteboard), the shared toolchains
+`verify` checks the VM services, all five images (OpenCode, dsh,
+chamber, pi, and the agent-free whiteboard), the shared toolchains
 (node/tsc, rust, go, python-via-uv), the gateway routes, boots one real
 sysbox sandbox to prove the inner dockerd + isolation semantics, then
-runs all four flavors of one dir concurrently to prove the suffix model.
+runs all five flavors of one dir concurrently to prove the suffix model.
 
 ## 4. Secrets (do once)
 
@@ -174,6 +174,20 @@ is printed on every boot (`just logs <p>-chamber`) or fixed via
 `CHAMBER_UI_PASSWORD`. See [AGENT-CONFIG.md](AGENT-CONFIG.md) → Flavor:
 chamber.
 
+### Pi coding agent TUI
+
+```bash
+just new pi-proj
+just up pi-proj-pi           # TUI flavor like opencode — no URL printed
+just attach pi-proj-pi       # then run: pi
+```
+
+Same TUI shape as the opencode flavor, wired to the same two gateway
+routes (DeepSeek by baked `models.json` override; OpenCode Go by a
+build-time rewrite of Pi's bundled model catalog). Sessions persist on
+the flavor's `pi-home` volume. See [AGENT-CONFIG.md](AGENT-CONFIG.md) →
+Flavor: pi.
+
 ### Whiteboard (no agent CLI)
 
 ```bash
@@ -183,7 +197,7 @@ just up tools-proj-clean   # ai-whiteboard: toolchains + inner docker, no agent
 
 Use this for ad-hoc commands (`npx`, `uv tool run`, `curl`, a custom
 install) without a baked agent. It has the same full toolchain set as the
-three agent flavors.
+four agent flavors.
 
 ## 6. Wiring a real repo
 
@@ -243,7 +257,8 @@ just attach proj-alpha
 
 Mac `localhost:N` maps to sandbox port N. The `-dsh` and `-chamber`
 flavors use their own `DSH_PORT_BASE` / `CHAMBER_PORT_BASE` windows
-(also only when `SANDBOX_PORTS=1`). For one-off or
+(also only when `SANDBOX_PORTS=1`); the `-pi` flavor, like the bare one,
+uses the plain `PORT_BASE` window. For one-off or
 scattered ports — or a live `just shell` session — use a relay instead:
 `just expose proj-alpha 3000` (LEFT = Mac port, RIGHT = sandbox port);
 `just expose proj-alpha` lists listeners, and `just unexpose` releases.
@@ -302,6 +317,6 @@ Notes:
 - Weekly: `just bump-agents && just build && just verify`
 - Something's off: `just verify`, then [RUNBOOK.md](RUNBOOK.md)
 - Every verb on one page: [COMMANDS.md](COMMANDS.md)
-- Reset one flavor: `just clean <p>[-dsh|-chamber|-clean]` / `just purge <p>[-dsh|-chamber|-clean]`
+- Reset one flavor: `just clean <p>[-dsh|-chamber|-pi|-clean]` / `just purge <p>[-dsh|-chamber|-pi|-clean]`
 - Nuke & pave the VM: `just vm-rebuild`
 - Change VM size: set `cpus`/`memory`/`disk` in `.lima.env`, then `just vm-rebuild`

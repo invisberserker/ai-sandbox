@@ -16,8 +16,8 @@
 # — the standard dotenv file your app reads — is never consulted by the
 # sandbox tooling. Named volumes are namespaced by the compose project
 # name, so this SAME file serves every project unchanged — and every
-# FLAVOR: the Justfile passes --project-name <dir>[-dsh|-chamber|-clean],
-# so the opencode, dsh, chamber and clean sandboxes of one dir coexist as
+# FLAVOR: the Justfile passes --project-name <dir>[-dsh|-chamber|-pi|-clean],
+# so the opencode, dsh, chamber, pi and clean sandboxes of one dir coexist as
 # separate compose projects (disjoint containers/volumes/networks) over
 # the same /workspace bind. The suffix selects the flavor image via the
 # SANDBOX_IMAGE env the Justfile exports (OS env beats --env-file).
@@ -82,6 +82,10 @@ services:
       #   chamber flavor  → same pair, same way: its bundled OpenCode
       #                     engine reads the SAME baked opencode.json
       #                     endpoint overrides as the opencode flavor
+      #   pi flavor       → DeepSeek official via /deepseek (baked
+      #                     models.json provider override) + OpenCode Go
+      #                     via /opencode-go (the image build rewrites the
+      #                     pi-ai catalog URLs in its bundle)
       # Ad-hoc OpenAI-compatible tools use the two OPENAI_* vars below; a
       # project can retarget them to another gateway route via its .ai.env
       # (template: sandbox/ai.env.example) — dummy stays, route changes.
@@ -130,6 +134,11 @@ services:
       #   openchamber     : DO_NOT_TRACK=1 is its documented opt-out,
       #                     covering the anonymous usage reports AND the
       #                     update checks.
+      #   pi              : PI_OFFLINE=1 — pinned per-flavor in
+      #                     compose.pi.yaml's environment (not here,
+      #                     because it is also ROUTING-load-bearing: it
+      #                     stops Pi overlaying a pi.dev catalog whose
+      #                     absolute URLs would undo the gateway rewrite).
       # Names unknown to a given CLI are ignored; opting back in means
       # editing this file (deliberately not a per-project knob).
       - DO_NOT_TRACK=1
@@ -238,11 +247,12 @@ volumes:
 
 # =============================================================================
 # EPHEMERALITY LADDER (three reset tiers)
-#   1. just shell <p>[-dsh|-chamber|-clean] — fresh container OS every run: global
+#   1. just shell <p>[-dsh|-chamber|-pi|-clean] — fresh container OS every run: global
 #      packages, /etc edits, rogue cronjobs all vanish; source, caches,
 #      inner images, agent config and web-UI state persist on volumes.
-#   2. just purge <p>[-dsh|-chamber|-clean] — also wipes that flavor's volumes (inner
-#      images, build caches, agent state; the -dsh form includes dsh-home).
+#   2. just purge <p>[-dsh|-chamber|-pi|-clean] — also wipes that flavor's volumes (inner
+#      images, build caches, agent state; the -dsh form includes dsh-home,
+#      the -pi form pi-home).
 #   3. just nuke                 — deletes the entire VM. Survivors: source and
 #      secrets (~/.ai-secrets) on the Mac. Volumes die with the VM.
 # =============================================================================
@@ -263,6 +273,12 @@ volumes:
 #   `ports: !override` REPLACES the opencode window from
 #   compose.ports.yaml. Other flavors use the plain name or -clean
 #   (`just up <project>` / `just up <project>-clean`).
+#
+# PI FLAVOR OVERRIDE (additional, TUI like opencode):
+#     just up <project>-pi       → sandbox/compose.pi.yaml
+#       pi-home volume at /root/.pi (seeded agent config + sessions) and
+#       PI_OFFLINE=1 pinned; NO ports key, so the plain compose.ports.yaml
+#       dev window applies exactly as for the opencode flavor.
 # =============================================================================
 #
 # =============================================================================

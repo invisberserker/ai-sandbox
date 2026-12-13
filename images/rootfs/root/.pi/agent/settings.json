@@ -1,0 +1,12 @@
+{
+  "$schema": "https://pi.dev/schemas/settings.schema.json",
+  "defaultProvider": "deepseek",
+  "defaultModel": "deepseek-flash",
+  "enabledModels": [
+    "deepseek/deepseek-flash",
+    "deepseek/*",
+    "opencode-go/*"
+  ],
+  "defaultProjectTrust": "ask",
+  "enableAnalytics": false
+}
