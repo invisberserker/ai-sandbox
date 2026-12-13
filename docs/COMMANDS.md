@@ -36,7 +36,7 @@ internal plumbing behind the verbs below — not part of the API.
 
 | Command | What it does |
 | --- | --- |
-| `just build [vm]` | Build `ai-base` + the five flavor images (`ai-whiteboard`, `ai-opencode`, `ai-deepseek`, `ai-chamber`, `ai-pi`) inside the VM. Stamps two tags per image: `:latest` (what sandboxes consume) and `:YYYYMMDD`; a project pins a known-good day with `IMAGE_TAG=YYYYMMDD` in its `.sandbox.env`. |
+| `just build [vm]` | Build the five flavor images (`ai-whiteboard`, `ai-opencode`, `ai-deepseek`, `ai-chamber`, `ai-pi`) inside the VM — only these are tagged; the shared `base`/`node-core` stages build through as intermediates. Stamps two tags per image: `:latest` (what sandboxes consume) and `:YYYYMMDD`; a project pins a known-good day with `IMAGE_TAG=YYYYMMDD` in its `.sandbox.env`. |
 | `just bump-agents` | Refresh the four agent CLI pins (`OPENCODE_VERSION`, `DSH_VERSION`, `OPENCHAMBER_VERSION`, `PI_VERSION`) from npm — the weekly habit. The chamber pin covers its whole stack (the package bundles its OpenCode server). Follow with `just build`. |
 | `just bump-all` | Refresh every image pin (node patches within the pinned major, typescript, fnm, uv, go, rust, cargo-binstall, base digest) — the monthly-ish habit. Follow with `just build && just verify`. |
 | `just verify [vm]` | Smoke tests inside the VM: services, images, toolchains, gateway routes, one full sysbox boot, and all five flavors of one dir running concurrently. Exits nonzero if anything fails; run it whenever something feels off. |

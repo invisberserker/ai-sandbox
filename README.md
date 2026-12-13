@@ -118,7 +118,7 @@ brew install lima just
 cp -R <this-repo> ~/ai-projects/ai-sandbox
 
 just vm-up                    # create + provision the VM (first run ~5 min)
-just build                    # build base + whiteboard/opencode/deepseek/chamber/pi
+just build                    # build whiteboard/opencode/deepseek/chamber/pi
 just verify                   # smoke tests: VM, images, sandbox semantics, concurrency
 
 # wire up your OpenCode Go + DeepSeek official keys

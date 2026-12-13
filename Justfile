@@ -236,12 +236,12 @@ status name=vm_name:
           'docker --version; dpkg -s sysbox-ce 2>/dev/null | grep ^Version; docker info 2>/dev/null | grep -i "^ *Runtimes:"'
         echo "-- local images --"
         limactl shell {{name}} -- bash -lc \
-          'docker images | grep -E "ai-(base|whiteboard|opencode|deepseek|chamber|pi)" || echo "  (none — run: just build)"'
+          'docker images | grep -E "ai-(whiteboard|opencode|deepseek|chamber|pi)" || echo "  (none — run: just build)"'
     fi
 
 # ─── images ───────────────────────────────────────────────────────────────────
 
-# build [VM] — build ai-base + the five flavor images.
+# build [VM] — build the five flavor images (intermediate stages untagged).
 [group('images')]
 build name=vm_name:
     just -f {{justfile()}} _bake default {{name}}

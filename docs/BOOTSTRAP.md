@@ -63,7 +63,7 @@ docker info | grep -A3 Runtimes   # inside the VM: sysbox-runc present
 ## 3. Build the images
 
 ```bash
-just build             # base + the five flavors: whiteboard, opencode, deepseek, chamber, pi
+just build             # the five flavors: whiteboard, opencode, deepseek, chamber, pi
 just verify            # full smoke test — everything below should PASS
 ```
 

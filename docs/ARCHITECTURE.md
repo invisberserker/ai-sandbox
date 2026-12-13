@@ -110,6 +110,8 @@ bump invalidates the least cache:
 ```
 base          ubuntu digest-pinned, system tools, inner docker-ce, sysbox tweaks
   └ node-core     fnm + pinned Node LTS + tsc
+                  (base + node-core are intermediate stages only — built
+                  as dependencies, never tagged/exported as images)
       └ toolchains   rust (rustup+binstall) + python (uv+managed CPython) + go
           │          ↑ also shipped directly as ai-whiteboard (zero agents)
           ├ opencode   OpenCode TUI + baked opencode.json (Go + DeepSeek)  ← thin

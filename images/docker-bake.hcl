@@ -129,13 +129,12 @@ shared_toolchains = {
 }
 
 # --- targets --------------------------------------------------------------------------
-
-target "base" {
-  dockerfile = "Dockerfile"
-  target     = "base"
-  args       = merge(shared_base)
-  tags = ["ai-base:latest", "ai-base:${IMAGE_TAG}"]
-}
+# Only flavor images are bake targets (and therefore tagged/exported). The
+# `base` and `node-core` Dockerfile stages are intermediate: every flavor
+# target builds through them as dependencies, but they get no target and
+# no tag of their own — ai-base as a standalone image was never consumed
+# (ai-whiteboard is that stack plus the toolchains), and an untagged
+# intermediate keeps the image list lean. Layers still cache normally.
 
 # whiteboard = the shared toolchains stage, shipped directly: node+ts, rust,
 # python(uv), go, system utils, inner docker — zero agent CLIs, a clean slate.
@@ -178,5 +177,5 @@ target "pi" {
 # stage itself (zero marginal cost beyond its tag); the four agent tails
 # stack on top of the same layers.
 group "default" {
-  targets = ["base", "whiteboard", "opencode", "deepseek", "chamber", "pi"]
+  targets = ["whiteboard", "opencode", "deepseek", "chamber", "pi"]
 }
