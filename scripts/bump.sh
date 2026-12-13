@@ -2,7 +2,7 @@
 # =============================================================================
 # bump.sh — refresh version pins in images/docker-bake.hcl from upstream.
 #
-#   scripts/bump.sh --agents      # the three agent CLIs — the weekly habit
+#   scripts/bump.sh --agents      # the four agent CLIs — the weekly habit
 #   scripts/bump.sh --toolchains  # node/fnm/typescript, uv, go, rust,
 #                                 # cargo-binstall, base digest
 #   scripts/bump.sh --all
@@ -97,6 +97,7 @@ case "$MODE" in
     # bundles its matching OpenCode server (OPENCODE_VERSION above governs
     # only the opencode TUI flavor).
     want OPENCHAMBER_VERSION "$(npm_latest @openchamber/web || true)"
+    want PI_VERSION          "$(npm_latest @earendil-works/pi-coding-agent || true)"
     ;;
 esac
 case "$MODE" in

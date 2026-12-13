@@ -1,0 +1,42 @@
+# =============================================================================
+# Pi (pi) override — merged by the Justfile for `-pi` projects after
+# compose.sandbox.yaml (and compose.ports.yaml when SANDBOX_PORTS=1).
+# =============================================================================
+# Pi is a TUI like the opencode flavor: no UI port to publish, so this
+# override carries NO `ports:` key — the plain opt-in dev window from
+# compose.ports.yaml (PORT_BASE) applies to a pi sandbox exactly as it
+# does to an opencode one (no per-flavor window, no PI_PORT knob).
+#
+# It does two things:
+#   - persists Pi's agent home (~/.pi: config, sessions, auth store,
+#     models-store cache) in the per-flavor pi-home volume, seeded on
+#     first mount from the image's baked /root/.pi/agent/{models.json,
+#     settings.json} — the gateway-wired defaults;
+#   - pins PI_OFFLINE=1 in `environment:` (which beats .ai.env, so a
+#     project cannot unset it). Offline is load-bearing here, twice over:
+#       1. ROUTING: online, Pi overlays a newer pi.dev catalog over the
+#          bundled one — absolute opencode.ai base URLs included — which
+#          would silently undo the image build's catalog rewrite that
+#          routes OpenCode Go through the gateway. The overlay is also
+#          cached in the agent dir (models-store.json) and restored on
+#          later runs even if offline is re-enabled; a poisoned volume
+#          is healed only by `just purge <p>-pi`.
+#       2. POSTURE: it disables the pi.dev version check and Pi's
+#          self-update/package network paths — the image pin is truth,
+#          refreshes are `just bump-agents && just build` (same rule as
+#          opencode's "update": "disable").
+#     The baked settings.json additionally sets enableAnalytics:false.
+# =============================================================================
+services:
+  agent:
+    environment:
+      - PI_OFFLINE=1
+    volumes:
+      # Pi agent home. Docker seeds a fresh flavor volume from image
+      # content (/root/.pi/agent) on first mount; later edits persist.
+      - type: volume
+        source: pi-home
+        target: /root/.pi
+
+volumes:
+  pi-home:

@@ -1,6 +1,6 @@
 # Agent CLI configuration
 
-How the three agent flavors reach their providers through the credential
+How the four agent flavors reach their providers through the credential
 gateway. The gateway is **protocol-blind**: it strips a route prefix,
 forwards the rest of the path to one fixed upstream, and replaces the dummy
 `Authorization` value with the real key. It does not parse model ids or
@@ -26,11 +26,13 @@ owns the protocol choice; Console owns the translation. For the same
 reason — one route per **upstream**, not per harness — each route serves
 all its consumers: `/opencode-go` carries the OpenCode TUI, the dsh web
 profile's catalog `opencode-go` route (whose pi-ai base URLs the image
-build repoints onto this route), and the chamber flavor's bundled engine
-(through the same baked opencode.json override as the TUI); the single
-`/deepseek` route serves the dsh web profile, the OpenCode flavor's
-catalog `deepseek` override, and the chamber flavor through that same
-baked config.
+build repoints onto this route), the chamber flavor's bundled engine
+(through the same baked opencode.json override as the TUI), and the pi
+flavor (whose bundled pi-ai catalog the image build rewrites onto this
+route — see "Flavor: pi"); the single `/deepseek` route serves the dsh
+web profile, the OpenCode flavor's catalog `deepseek` override, the
+chamber flavor through that same baked config, and the pi flavor's
+baked `models.json` provider override.
 
 A nested container started by the sandbox's inner Docker cannot rely on
 `host.docker.internal`: the name only resolves if the inner daemon adds it
@@ -523,6 +525,113 @@ rule as the other catalog routes.
 - Running OpenChamber on macOS directly would bypass the sysbox
   boundary. Use the flavor.
 
+## Flavor: pi (`ai-pi`, `-pi` suffix)
+
+This is the **Pi coding agent** (earendil-works/pi) **TUI** running
+inside a sysbox sandbox — same shape as the opencode flavor: no web UI,
+no published port, no password. The image keeps the base `bash` session
+process; run `pi` inside it (via `just shell <p>-pi`, or `just up
+<p>-pi` + `just attach <p>-pi` + tmux for long sessions). The VM stays
+agent-less. Pi's agent home is `/root/.pi/agent` on the per-flavor
+`pi-home` volume (compose.pi.yaml), seeded on first mount from the
+image's baked config — the same first-mount seeding contract as the
+opencode/dsh configs above. Sessions, the auth store and Pi's
+models-store cache ride that volume; `just purge <p>-pi` wipes and
+re-seeds it.
+
+### DeepSeek official via the gateway (config override)
+
+Pi's built-in `deepseek` provider has one uniform base URL, so the
+baked `/root/.pi/agent/models.json` routes it with a provider-level
+override — Pi's composer replaces every model's baseUrl with the
+provider one, catalog compat (DeepSeek's `thinkingFormat`,
+`maxTokensField`, …) merges through, and compat auto-detection keys on
+the provider id, so the gateway hostname doesn't disturb it:
+
+```json
+{
+  "providers": {
+    "deepseek": { "baseUrl": "http://host.docker.internal:4000/deepseek/v1" }
+  }
+}
+```
+
+The credential is the compose dummy `DEEPSEEK_API_KEY`; the gateway
+swaps in `REAL_DEEPSEEK_API_KEY`. Do **not** also add an `opencode-go`
+entry here — see below.
+
+### OpenCode Go via the gateway (build-time catalog rewrite)
+
+Pi's `opencode-go` catalog carries **per-family** absolute base URLs —
+`https://opencode.ai/inference/go/anthropic` (Anthropic Messages),
+`…/go/openai/v1` (Chat Completions + Responses), `…/go/google/v1beta`
+(Gemini), `…/go/systemone/v1` (classifiers) — and each API
+implementation appends its own suffix (`/v1/messages`,
+`/chat/completions`, `/responses`, `/models/<id>:streamGenerateContent`).
+A single provider-level `baseUrl` in `models.json` would flatten all
+families onto one prefix (an Anthropic model would then request
+`…/go/v1/v1/messages` — a path that doesn't exist upstream), and
+`modelOverrides` cannot set `baseUrl` for built-in models. So, exactly
+like the dsh flavor, the image build repoints the catalog at the
+gateway — but Pi-the-CLI **bundles** its catalog into
+`dist/bundle/chunks/*.js`, so the Dockerfile rewrite patches the
+grep-discovered bundle files *and* pi-ai's
+`dist/providers/data/opencode-go.json`, replacing only the prefix
+`https://opencode.ai/inference/go/` →
+`http://host.docker.internal:4000/opencode-go/inference/go/` and
+preserving each family's suffix. Build asserts (≥1 bundle file patched,
+zero upstream-prefix hits left, CLI smoke) make an upstream layout
+change fail the build loudly. The dummy is `OPENCODE_API_KEY`; family
+mirror headers (`x-api-key`, `x-goog-api-key`) are dropped and the
+`Authorization` injected by the existing `/opencode-go` route — no
+gateway change. As with DSH, the model list comes from the installed
+catalog and refreshes on image rebuild; never copy it into
+`models.json` (a frozen list would need hand-maintenance and loses
+catalog fields Pi's `models.json` loader doesn't carry).
+
+### `PI_OFFLINE=1` is pinned — do not unset it
+
+`compose.pi.yaml` sets `PI_OFFLINE=1` in the compose `environment:`
+(which beats a project's `.ai.env`, deliberately). Beyond telemetry
+posture (version check, self-update, package-manager network all off;
+the baked settings also set `enableAnalytics: false`), it is
+**routing-load-bearing**: online, Pi periodically overlays a newer
+catalog fetched from pi.dev over the bundled one — absolute
+`opencode.ai` URLs included — which would silently undo the rewrite
+above, and the overlay is cached in the agent dir's
+`models-store.json`, where it is restored on later runs even after
+offline mode is re-enabled. A volume poisoned that way is healed only
+by `just purge <p>-pi` (wipes `pi-home`); hand-deleting
+`models-store.json` inside the sandbox also works.
+
+### Phantoms, defaults, and the picker
+
+Compose's dummy env vars auto-activate Pi's `openai` and `opencode`
+(Zen) catalog providers next to the two gateway routes. Pi has no
+provider-disable switch; the baked `/root/.pi/agent/settings.json`
+scopes the picker, cycling and startup selection instead:
+
+```json
+{
+  "defaultProvider": "deepseek",
+  "defaultModel": "deepseek-flash",
+  "enabledModels": ["deepseek/deepseek-flash", "deepseek/*", "opencode-go/*"],
+  "defaultProjectTrust": "ask",
+  "enableAnalytics": false
+}
+```
+
+The exact-default pattern leads the list because Pi picks
+`scopedModels[0]` at startup *ahead of* `defaultModel` (and
+`deepseek/*` alone would scope `deepseek-v4-pro` first) — verified:
+fresh boots land on `deepseek/deepseek-flash` with only the 2 DeepSeek +
+31 OpenCode Go chat models in scope. Caveats: `pi --list-models`
+ignores the scope and lists every authenticated provider (including the
+phantoms), and an explicit `--model openai/…` still resolves — it then
+fails loudly upstream with the dummy (401), never leaking anything.
+Project trust stays at Pi's default `ask`: a project shipping `.pi/`
+resources prompts once per volume before they load.
+
 ## Flavor: whiteboard (`ai-whiteboard`, `-clean` suffix)
 
 No agent baked in — a clean slate. It has the full toolchains, the inner
@@ -567,3 +676,18 @@ dummy `OPENCODE_API_KEY`.
 - **DSH rejects the Host header** — the launcher trusts
   `localhost:${DSH_PORT}`; if you open a different hostname/port, add a
   `DSH_TRUSTED_HOSTS` env or adjust `compose.dsh.yaml`.
+- **Pi OpenCode Go model 404s / dummy reaches the real upstream** — the
+  catalog rewrite was undone or never applied. The usual cause is a
+  pi.dev catalog overlay cached on the `pi-home` volume from a run
+  without `PI_OFFLINE=1` (see "Flavor: pi" above): `just purge <p>-pi`
+  re-seeds the volume; inside a live sandbox, deleting
+  `/root/.pi/agent/models-store.json` also clears the cached overlay.
+  An image whose build skipped the rewrite fails `just verify`
+  ("bundle+catalog rewritten") before it can ship.
+- **Pi DeepSeek model quotes the dummy upstream** (`Authentication
+  Fails, Your api key: ****ummy is invalid`) — the baked `models.json`
+  override is missing from that project's volume (pre-pi-flavor volume
+  or hand-edited away): re-seed with `just purge <p>-pi`, or restore the
+  `deepseek` provider `baseUrl` shown in "Flavor: pi" above. Never
+  "fix" it with `/login` and the real key (direct BYOK into the
+  sandbox).

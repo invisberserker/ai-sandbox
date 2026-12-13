@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 # =============================================================================
-# ai-sandbox images — four flavors, ALL toolchains each; three carry an agent
+# ai-sandbox images — five flavors, ALL toolchains each; four carry an agent
 # =============================================================================
 #   base        : OS + system tools + inner docker engine   (changes ~never)
 #   node-core   : fnm + pinned Node LTS + tsc    (changes ~quarterly)
@@ -10,13 +10,16 @@
 #   deepseek    : DeepSeek Harness (dsh) web UI — thin volatile tail
 #   chamber     : OpenChamber web workspace (OpenCode engine) — thin volatile
 #                 tail
+#   pi          : Pi coding agent TUI — thin volatile tail (both providers
+#                 via gateway; see the stage comment for why Go is routed
+#                 differently from DeepSeek)
 #
 # Layer order IS the update strategy (docs/UPDATES.md): the agent CLI is the
 # most volatile thing in the stack, so each agent flavor is a tiny stage at
 # the very end of a fully shared chain. `just bump-agents && just build`
 # rebuilds each agent tail in ~1 minute; toolchains and below come free
 # from the layer cache. Every flavor contains the identical toolchain set
-# (node/typescript, rust, python, go) and system utils — the three agent
+# (node/typescript, rust, python, go) and system utils — the four agent
 # flavors differ ONLY in which agent CLI (and its provider config) is
 # installed; whiteboard carries none (bring your own agent ad-hoc).
 #
@@ -27,15 +30,17 @@
 #
 # ⚠ VOLUME-SHADOWING RULE (read before touching any RUN that installs under
 #   /root): sandbox compose mounts persistent named volumes at /root/.config,
-#   /root/.local, and (for the dsh flavor) /root/.dsh. Two consequences:
+#   /root/.local, (for the dsh flavor) /root/.dsh, and (for the pi flavor)
+#   /root/.pi. Two consequences:
 #     1. Runtime tools installed there are HIDDEN at runtime — so all
 #        installers below use /usr/local/... system paths.
 #     2. EXCEPT: when a named volume is FIRST mounted over a path, Docker
 #        seeds it with the image's content at that path. We exploit this
-#        deliberately for the opencode config (/root/.config/opencode/) and
-#        the DeepSeek Harness profile (/root/.dsh/profiles/web/) so fresh
-#        projects start with gateway-wired defaults, while the volume keeps
-#        whatever the user edits afterwards.
+#        deliberately for the opencode config (/root/.config/opencode/),
+#        the DeepSeek Harness profile (/root/.dsh/profiles/web/), and the
+#        pi agent config (/root/.pi/agent/) so fresh projects start with
+#        gateway-wired defaults, while the volume keeps whatever the user
+#        edits afterwards.
 #
 # All version pins live in docker-bake.hcl — the single source of truth.
 # That includes the base image ref: bake passes UBUNTU_IMAGE (digest-pinned
@@ -405,3 +410,83 @@ COPY --chmod=0755 rootfs/usr/local/bin/chamber-web /usr/local/bin/chamber-web
 # OpenChamber web workspace as the session process. `just attach`/`docker
 # compose exec agent bash` gives a shell alongside it.
 CMD ["/usr/local/bin/chamber-web"]
+
+# --- STAGE: pi flavor (Pi coding agent TUI) --------------------------------------
+# Pi is a TUI like opencode (no web UI, no published port): the image keeps
+# the base CMD ["bash"] and the user runs `pi` in the sandbox shell/tmux.
+#
+# Provider wiring splits in two, because the two upstreams differ:
+#   deepseek    — ONE uniform baseUrl (https://api.deepseek.com). The baked
+#                 models.json (seeded below) overrides the built-in
+#                 provider's baseUrl onto http://host.docker.internal:4000/
+#                 deepseek/v1; pi's composer replaces every model's baseUrl
+#                 with the provider one, catalog compat merges through, and
+#                 compat detection keys on the provider id — verified live
+#                 (max_tokens/thinkingFormat survive the override).
+#   opencode-go — per-FAMILY baseUrls in pi-ai's catalog
+#                 (/inference/go/anthropic, /openai/v1, /google/v1beta,
+#                 /systemone/v1). A single provider-level baseUrl override
+#                 would flatten them (anthropic models would request
+#                 /v1/v1/messages under the openai prefix — wrong upstream
+#                 path), and models.json has no per-model baseUrl override
+#                 for BUILT-IN models (modelOverrides cannot set baseUrl).
+#                 So instead the catalog's absolute URLs are repointed at
+#                 build time — the same prefix rewrite the deepseek stage
+#                 applies for DSH, preserving each family's suffix, so the
+#                 gateway receives the exact native path per family.
+#
+# ⚠ The rewrite must reach the BUNDLED catalog, not just the data file:
+# the `pi` CLI is a bundled build whose chunks embed the catalog JSON, so
+# patching only pi-ai's dist/providers/data/opencode-go.json leaves the
+# binary pointing at opencode.ai (verified empirically). The RUN below
+# discovers the bundle files by content (grep for the prefix — hashed chunk
+# names change per release) and patches those AND the data JSON (for
+# library/SDK consumers). The assertions make any upstream layout change
+# fail HERE, loudly: ≥1 bundle file patched, zero upstream-prefix hits
+# left in the package, every catalog model on the gateway prefix, and the
+# CLI still starts.
+#
+# ⚠ PI_OFFLINE is load-bearing for this routing (set in
+# sandbox/compose.pi.yaml's environment, which beats .ai.env): without it,
+# Pi overlays a newer pi.dev catalog over the bundled one (dynamic models
+# win by id, absolute URLs and all) and caches it in the agent dir's
+# models-store.json — where it would be restored on later runs even after
+# offline mode is re-enabled. It also disables the version check and
+# self-update paths (image pin is truth; refresh via bump-agents+build).
+#
+# --ignore-scripts: upstream's own install contract (pi needs no lifecycle
+# scripts; its supply-chain docs install with --ignore-scripts). Pinned so
+# docker-bake.hcl stays the whole truth.
+#
+# /root/.pi is a named volume at runtime (compose.pi.yaml): Docker seeds a
+# fresh flavor volume from the image content on first mount; later edits
+# persist. Sessions, auth store and the models-store cache ride that
+# volume with the config.
+FROM toolchains AS pi
+ARG PI_VERSION=unknown
+RUN set -eux; \
+    npm install -g --ignore-scripts --no-fund --no-audit "@earendil-works/pi-coding-agent@${PI_VERSION}"; \
+    npm cache clean --force; \
+    pi --version
+RUN set -eux; \
+    pkg="$(npm root -g)/@earendil-works/pi-coding-agent"; \
+    pia="$pkg/node_modules/@earendil-works/pi-ai/dist"; \
+    test -f "$pia/providers/data/opencode-go.json"; \
+    bundle_hits="$(grep -rl 'https://opencode.ai/inference/go/' "$pkg/dist" || true)"; \
+    test -n "$bundle_hits"; \
+    printf '%s\n' "$bundle_hits" | while read -r f; do \
+      sed -i 's#https://opencode.ai/inference/go/#http://host.docker.internal:4000/opencode-go/inference/go/#g' "$f"; \
+    done; \
+    sed -i 's#https://opencode.ai/inference/go/#http://host.docker.internal:4000/opencode-go/inference/go/#g' "$pia/providers/data/opencode-go.json"; \
+    if grep -rq 'https://opencode.ai/inference/go/' "$pkg/dist" "$pia"; then \
+      echo "llm-pi: upstream opencode-go prefix still present after rewrite" >&2; exit 1; \
+    fi; \
+    grep -rq 'http://host.docker.internal:4000/opencode-go/inference/go/' "$pkg/dist"; \
+    grep -q 'http://host.docker.internal:4000/opencode-go/inference/go/' "$pia/providers/data/opencode-go.json"; \
+    node -e 'const fs = require("node:fs"); const j = JSON.parse(fs.readFileSync(process.argv[1], "utf8")); const bad = Object.values(j).flatMap(m => Object.values(m)).filter(m => m && typeof m === "object" && "baseUrl" in m && !m.baseUrl.startsWith("http://host.docker.internal:4000/opencode-go/inference/go/")); if (bad.length) { console.error("llm-pi: opencode-go catalog entries not routed via the gateway: " + bad.map(m => m.id).join(", ")); process.exit(1) }' "$pia/providers/data/opencode-go.json"; \
+    PI_OFFLINE=1 PI_CODING_AGENT_DIR=/tmp/pi-build-smoke OPENCODE_API_KEY=oc_sk_sandbox_dummy pi --list-models opencode-go >/dev/null; \
+    pi --version
+COPY rootfs/root/.pi/agent/models.json /root/.pi/agent/models.json
+COPY rootfs/root/.pi/agent/settings.json /root/.pi/agent/settings.json
+# No CMD override: like the opencode flavor, the session process is bash
+# and the user runs `pi` (in tmux for long sessions, via just attach).

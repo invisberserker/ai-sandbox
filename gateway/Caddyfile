@@ -79,6 +79,10 @@ http://host.docker.internal:4000, http://{$DOCKER_GATEWAY}:4000, http://127.0.0.
 	#                    OPENCODE_API_KEY)
 	#   chamber flavor   bundled OpenCode engine reading the same baked
 	#                    opencode.json override as the opencode flavor
+	#   pi flavor        pi-coding-agent whose bundled pi-ai catalog URLs
+	#                    are rewritten onto this route at image build
+	#                    (dummy OPENCODE_API_KEY; per-family paths pass
+	#                    through — see the pi stage in images/Dockerfile)
 	handle_path /opencode-go/* {
 		reverse_proxy https://opencode.ai {
 			header_up Host opencode.ai
@@ -108,7 +112,9 @@ http://host.docker.internal:4000, http://{$DOCKER_GATEWAY}:4000, http://127.0.0.
 	#                      compose sets in every flavor)
 	#   chamber flavor    bundled OpenCode engine reading that same baked
 	#                     opencode.json override
-	# All three use http://host.docker.internal:4000/deepseek/v1 and append the
+	#   pi flavor         baked models.json provider override onto this
+	#                     route (dummy DEEPSEEK_API_KEY)
+	# All of them use http://host.docker.internal:4000/deepseek/v1 and append the
 	# native path; handle_path strips /deepseek and the upstream receives
 	# /v1/chat/completions.
 	handle_path /deepseek/* {

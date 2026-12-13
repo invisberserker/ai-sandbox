@@ -51,15 +51,16 @@ Full rationale, trade-offs and the alternatives that were rejected
 
 ## Flavors
 
-Four image flavors, **identical toolchains** (node/typescript, rust,
+Five image flavors, **identical toolchains** (node/typescript, rust,
 python, go + the usual utils: jq, tmux, ripgrep, fd, fzf, bat, git, inner
-docker) — three carry an agent stack, one carries none:
+docker) — four carry an agent stack, one carries none:
 
 | Flavor | Suffix | Agent | Default provider (via gateway) |
 | --- | --- | --- | --- |
 | `ai-opencode` | — | OpenCode TUI | DeepSeek official (baked default); OpenCode Go available |
 | `ai-deepseek` | `-dsh` | DeepSeek Harness (dsh) web UI | DeepSeek official API; OpenCode Go available (catalog route) |
 | `ai-chamber` | `-chamber` | OpenChamber web workspace (bundles the OpenCode engine) | DeepSeek official (same baked config as `ai-opencode`); OpenCode Go available |
+| `ai-pi` | `-pi` | Pi coding agent TUI | DeepSeek official (baked default); OpenCode Go available |
 | `ai-whiteboard` | `-clean` | — none — | any, ad-hoc (npx/uv/curl whatever the task needs) |
 
 DeepSeek official is the baked default for `ai-opencode`: the config
@@ -83,10 +84,22 @@ exactly like the TUI flavor; browser + PWA + mobile pairing ride on top
 harness, `-chamber` gives you the OpenCode engine with a web face —
 same project dir, same keys posture, pick per project or run both.
 
+The pi flavor is the fourth consumer of the same two routes. Pi
+(earendil-works) is a minimal TUI coding agent whose provider library
+(pi-ai) is the same one DSH rides — but its CLI bundles the model
+catalog into its own build, so the image rewrites the catalog's
+`opencode.ai` base URLs onto `/opencode-go` at build time (per API
+family, like DSH), while DeepSeek rides a baked `models.json` provider
+override. `PI_OFFLINE=1` is pinned for the flavor: online, Pi would
+overlay a fresh pi.dev catalog over the bundled one and silently undo
+the gateway rewrite (see [AGENT-CONFIG.md](docs/AGENT-CONFIG.md) →
+"Flavor: pi").
+
 **Flavors are per-invocation, not per-project**: the flavor is a suffix
 on the project name — `just up proj-alpha` runs the OpenCode sandbox,
 `just up proj-alpha-dsh` the DeepSeek Harness one, `just up
-proj-alpha-chamber` the OpenChamber one, `just up proj-alpha-clean` the
+proj-alpha-chamber` the OpenChamber one, `just up proj-alpha-pi` the Pi
+one, `just up proj-alpha-clean` the
 agent-free whiteboard, all mounting the same `~/ai-projects/proj-alpha`
 dir. They coexist as separate compose projects (disjoint containers,
 volumes, networks); `.sandbox.env` stays one flavor-agnostic file.
@@ -105,7 +118,7 @@ brew install lima just
 cp -R <this-repo> ~/ai-projects/ai-sandbox
 
 just vm-up                    # create + provision the VM (first run ~5 min)
-just build                    # build base + whiteboard/opencode/deepseek
+just build                    # build whiteboard/opencode/deepseek/chamber/pi
 just verify                   # smoke tests: VM, images, sandbox semantics, concurrency
 
 # wire up your OpenCode Go + DeepSeek official keys
@@ -123,8 +136,11 @@ just up proj-alpha            # then re-enter any day: just attach proj-alpha
 # DeepSeek Harness web UI — another flavor on the SAME project dir
 just up proj-alpha-dsh        # prints http://localhost:3080
 
-# OpenChamber web workspace (OpenCode engine) — the third agent flavor
+# OpenChamber web workspace (OpenCode engine) — another agent flavor
 just up proj-alpha-chamber    # prints http://localhost:3090 + the password hint
+
+# Pi TUI — same project dir again; run `pi` after attach/shell
+just up proj-alpha-pi
 ```
 
 The VM is named `ai-box` by default. Prefer your own name? Name it at
@@ -150,8 +166,8 @@ agent-less in all cases.
 | Task | Command |
 | --- | --- |
 | See what projects and sandboxes exist | `just ls` (tree: projects, used flavors, live states, web UI URLs) |
-| Open a project for work (stays running) | `just up proj-alpha` — opencode / `just up proj-alpha-dsh` — deepseek / `just up proj-alpha-chamber` — chamber |
-| Get back into it — same container, any day | `just attach proj-alpha` (or `-dsh` / `-chamber`) |
+| Open a project for work (stays running) | `just up proj-alpha` — opencode / `just up proj-alpha-dsh` — deepseek / `just up proj-alpha-chamber` — chamber / `just up proj-alpha-pi` — pi |
+| Get back into it — same container, any day | `just attach proj-alpha` (or `-dsh` / `-chamber` / `-pi`) |
 | One-off task in a closed project | `just shell proj-alpha` (refused while that flavor is up) |
 | Print a sandbox's log (web UI password/token) | `just logs proj-alpha-dsh` / `just logs proj-alpha-chamber` (add `-f` to follow live) |
 | Reach a sandbox port on the Mac | opt-in window (`SANDBOX_PORTS=1` in `.sandbox.env`) or `just expose proj-alpha 3000` |
@@ -162,7 +178,7 @@ agent-less in all cases.
 | Update gateway keys | `just seed-secrets` |
 | Apply gateway route edits | `just gateway-reload` |
 | Health check | `just verify` / `just status` |
-| Reset one flavor | `just clean <name>[-dsh|-chamber|-clean]` (keep data) / `just purge <name>[-dsh|-chamber|-clean]` (wipe) |
+| Reset one flavor | `just clean <name>[-dsh|-chamber|-pi|-clean]` (keep data) / `just purge <name>[-dsh|-chamber|-pi|-clean]` (wipe) |
 | Rebuild the VM | `just vm-rebuild` |
 | Custom or second VM name | append it: `just up proj-alpha my-box` — or set `VM_NAME` once in `.just.env` |
 
@@ -219,19 +235,20 @@ look similar — is documented in the command reference:
 
 ```
 vm/ai-box.yaml           the Lima VM manifest (VM pins: sysbox, caddy, registry)
-images/Dockerfile        layered flavors: base→node-core→toolchains→{whiteboard,opencode,deepseek,chamber}
+images/Dockerfile        layered flavors: base→node-core→toolchains→{whiteboard,opencode,deepseek,chamber,pi}
 images/docker-bake.hcl   every image pin, one file
-images/rootfs/           baked OpenCode config (opencode+chamber), DSH web profile, web-UI launchers
+images/rootfs/           baked OpenCode config (opencode+chamber), DSH web profile, pi agent config, web-UI launchers
 sandbox/compose.sandbox.yaml per-project sandbox template (one file, every project & flavor)
 sandbox/compose.ports.yaml   opt-in dev-server window (SANDBOX_PORTS=1 in .sandbox.env)
 sandbox/compose.dsh.yaml     dsh override: DSH UI port + dsh-home volume
 sandbox/compose.dsh.ports.yaml  opt-in dsh dev window (same SANDBOX_PORTS switch)
 sandbox/compose.chamber.yaml  chamber override: OpenChamber UI port (state rides home volumes)
 sandbox/compose.chamber.ports.yaml  opt-in chamber dev window (same switch)
+sandbox/compose.pi.yaml      pi override: pi-home volume + PI_OFFLINE pin (no port — TUI)
 sandbox/*.env.example        templates: .sandbox.env (knobs), .ai.env (container env)
 gateway/Caddyfile        protocol-blind credential gateway (OpenCode Go + DeepSeek)
-scripts/bump.sh          refresh version pins from upstream (three agent CLIs)
-scripts/verify.sh        smoke tests: VM, images, sandbox semantics, four-flavor concurrency
+scripts/bump.sh          refresh version pins from upstream (four agent CLIs)
+scripts/verify.sh        smoke tests: VM, images, sandbox semantics, five-flavor concurrency
 scripts/seed-secrets.sh  install gateway keys from the Mac
 scripts/go-keepalive.sh  the OpenCode Go keepalive curl (run by `just activate`)
 docs/                    ARCHITECTURE / BOOTSTRAP / COMMANDS / UPDATES / SECURITY / RUNBOOK / AGENT-CONFIG / FAQ / ARCHIVE / OPENAI-PLUS

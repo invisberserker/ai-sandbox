@@ -1,0 +1,8 @@
+{
+  "$schema": "https://pi.dev/schemas/models.schema.json",
+  "providers": {
+    "deepseek": {
+      "baseUrl": "http://host.docker.internal:4000/deepseek/v1"
+    }
+  }
+}

@@ -42,6 +42,8 @@ OpenCode TUI / DSH web (sandbox)              VM root namespace
 | --- | --- | --- | --- |
 | opencode | `OPENCODE_API_KEY=oc_sk_sandbox_dummy`, `DEEPSEEK_API_KEY=sk-deepseek-sandbox-dummy`; baked `opencode.json` endpoint-overrides the catalog `opencode-go` provider to `/opencode-go/inference/go/v1` and the catalog `deepseek` provider to `/deepseek/v1` | `/opencode-go`, `/deepseek` | OpenCode Console (`https://opencode.ai/inference/go/v1`); DeepSeek official (`https://api.deepseek.com`) |
 | deepseek | `DEEPSEEK_API_KEY=sk-deepseek-sandbox-dummy`, `OPENCODE_API_KEY=oc_sk_sandbox_dummy`; baked DSH profile routes the DeepSeek custom provider at `/deepseek/v1` and the catalog `opencode-go` provider at `/opencode-go/...` (pi-ai base URLs rewritten at image build) | `/deepseek`, `/opencode-go` | `https://api.deepseek.com`; OpenCode Console (`https://opencode.ai/inference/go/v1`) |
+| chamber | same dummies and baked `opencode.json` endpoint overrides as opencode (its bundled OpenCode engine reads that config) | `/deepseek`, `/opencode-go` | `https://api.deepseek.com`; OpenCode Console (`https://opencode.ai/inference/go/v1`) |
+| pi | `DEEPSEEK_API_KEY=sk-deepseek-sandbox-dummy`, `OPENCODE_API_KEY=oc_sk_sandbox_dummy`; baked `models.json` overrides the catalog `deepseek` provider onto `/deepseek/v1`, and the image build rewrites the bundled pi-ai `opencode-go` catalog URLs onto `/opencode-go/...` | `/deepseek`, `/opencode-go` | `https://api.deepseek.com`; OpenCode Console (`https://opencode.ai/inference/go/…` per family) |
 | whiteboard (`-clean`) / ad-hoc | `OPENAI_API_KEY=sk-deepseek-sandbox-dummy` | `/deepseek` | DeepSeek official |
 
 Properties (for gateway-routed providers):
@@ -152,6 +154,14 @@ flavor gets it and no real key or per-project knob is involved:
 - The baked `opencode.json` (opencode + chamber flavors) sets
   `"update": "disable"` — no update-check phone-home from a CLI whose
   version is pinned by the image anyway.
+- `PI_OFFLINE=1` (pi flavor, pinned in `sandbox/compose.pi.yaml`'s
+  environment so a project's `.ai.env` cannot unset it) — disables
+  Pi's pi.dev version check, model-catalog refresh and self-update
+  network paths; the baked pi `settings.json` also sets
+  `enableAnalytics: false`. The offline pin is additionally
+  route-load-bearing (a refreshed pi.dev catalog would undo the
+  gateway rewrite of the OpenCode Go URLs) — see
+  [AGENT-CONFIG.md](AGENT-CONFIG.md) → "Flavor: pi".
 
 Opting back in means editing the compose file — deliberately not a
 per-project knob.

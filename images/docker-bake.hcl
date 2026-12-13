@@ -11,7 +11,7 @@
 # below). Edit manually any time; the file is the contract — keep the
 # `variable "X" { default = "..." }` shape: bump.sh rewrites by pattern.
 #
-# Four flavor images, identical toolchains; three carry one agent stack
+# Five flavor images, identical toolchains; four carry one agent stack
 # each, one carries none (see Dockerfile):
 #   ai-opencode     bare project name; OpenCode TUI + baked opencode.json
 #                    (DeepSeek default + OpenCode Go endpoint-overrides)
@@ -20,6 +20,9 @@
 #                    MIT GUI around the OpenCode engine; @openchamber/web
 #                    bundles its matching OpenCode server) + the SAME baked
 #                    opencode.json as the opencode flavor
+#   ai-pi           -pi suffix; Pi coding agent TUI + baked agent config
+#                    (DeepSeek via models.json override; OpenCode Go via
+#                    build-time catalog rewrite — see the Dockerfile stage)
 #   ai-whiteboard   -clean suffix; NO agent CLI — full toolchains + utils,
 #                    for working with any agent ad-hoc (npx …, uv tool
 #                    install …, or download whatever the task needs)
@@ -100,6 +103,13 @@ variable "DSH_VERSION" {
 variable "OPENCHAMBER_VERSION" {
   default = "2.10.0"
 }
+# Pi (the pi flavor) ships as @earendil-works/pi-coding-agent on npm;
+# installed with --ignore-scripts (upstream's install contract — pi needs
+# no lifecycle scripts). Node ≥22.19 required; the pinned Node LTS above
+# satisfies it.
+variable "PI_VERSION" {
+  default = "1.10.0"
+}
 
 # --- shared args (everything below needs the pinned base ref) --------------------
 shared_base = {
@@ -119,13 +129,12 @@ shared_toolchains = {
 }
 
 # --- targets --------------------------------------------------------------------------
-
-target "base" {
-  dockerfile = "Dockerfile"
-  target     = "base"
-  args       = merge(shared_base)
-  tags = ["ai-base:latest", "ai-base:${IMAGE_TAG}"]
-}
+# Only flavor images are bake targets (and therefore tagged/exported). The
+# `base` and `node-core` Dockerfile stages are intermediate: every flavor
+# target builds through them as dependencies, but they get no target and
+# no tag of their own — ai-base as a standalone image was never consumed
+# (ai-whiteboard is that stack plus the toolchains), and an untagged
+# intermediate keeps the image list lean. Layers still cache normally.
 
 # whiteboard = the shared toolchains stage, shipped directly: node+ts, rust,
 # python(uv), go, system utils, inner docker — zero agent CLIs, a clean slate.
@@ -157,9 +166,16 @@ target "chamber" {
   tags = ["ai-chamber:latest", "ai-chamber:${IMAGE_TAG}"]
 }
 
-# `just build` builds all four flavors. whiteboard is the shared toolchains
-# stage itself (zero marginal cost beyond its tag); the three agent tails
+target "pi" {
+  dockerfile = "Dockerfile"
+  target     = "pi"
+  args       = merge(shared_base, shared_common, shared_toolchains, { PI_VERSION = "${PI_VERSION}" })
+  tags = ["ai-pi:latest", "ai-pi:${IMAGE_TAG}"]
+}
+
+# `just build` builds all five flavors. whiteboard is the shared toolchains
+# stage itself (zero marginal cost beyond its tag); the four agent tails
 # stack on top of the same layers.
 group "default" {
-  targets = ["base", "whiteboard", "opencode", "deepseek", "chamber"]
+  targets = ["whiteboard", "opencode", "deepseek", "chamber", "pi"]
 }
