@@ -39,7 +39,7 @@ variable "IMAGE_TAG" {
 
 # --- base image (digest-pinned: reproducible; `just bump-all` refreshes it) ----
 variable "UBUNTU_DIGEST" {
-  default = "sha256:9c7f200c07e3d4a03e7249d2c16bf66a51120fb876aa2242cf31451412543289"
+  default = "sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391"
 }
 
 # --- node-core (stable-ish cadence) ----------------------------------------------
@@ -50,7 +50,7 @@ variable "FNM_VERSION" {
 # it reads from the line below (scripts/bump.sh). Moving majors (e.g. 26 →
 # 28) is a deliberate, manual edit — see UPDATES.md.
 variable "NODE_VERSION" {
-  default = "26.13.1" # current LTS line
+  default = "26.15.0" # current LTS line
 }
 variable "TYPESCRIPT_VERSION" {
   default = "7.0.2"
@@ -58,23 +58,26 @@ variable "TYPESCRIPT_VERSION" {
 
 # --- shared toolchains (monthly-ish cadence — `just bump-all`) ---------------------
 variable "UV_VERSION" {
-  default = "0.13.9"
+  default = "0.13.15"
 }
-# 3.14 deliberately over 3.15 (weeks old; binary-wheel ecosystems lag a
-# fresh CPython minor). `uv python install 3.15` inside any sandbox covers
-# the edge cases. NOT auto-bumped — a minor bump changes interpreter
+# Python stays on 3.14, not 3.15 (checked 2026-12): the core data stack
+# has 3.15 wheels, but TensorFlow 2.22, ONNX Runtime 1.32 and
+# scikit-image 0.26 top out at 3.14 — a general-purpose sandbox would
+# regress on those installs. Revisit when they publish 3.15 wheels (or
+# the sandbox no longer needs them). `uv python install 3.15` covers
+# edge cases. NOT auto-bumped — a minor bump changes interpreter
 # semantics; edit by hand.
 variable "PYTHON_VERSION" {
   default = "3.14" # uv resolves the latest patch of this minor
 }
 variable "GO_VERSION" {
-  default = "1.27.4"
+  default = "1.27.5"
 }
 variable "RUST_TOOLCHAIN" {
-  default = "1.100.0"
+  default = "1.100.1"
 }
 variable "CARGO_BINSTALL_VERSION" {
-  default = "1.27.0"
+  default = "1.30.0"
 }
 
 # --- agent CLIs (VOLATILE — refresh weekly-ish with `just bump-agents`) ------------
@@ -84,7 +87,7 @@ variable "CARGO_BINSTALL_VERSION" {
 # @opencode/cli` / `curl -fsSL https://opencode.ai/v2/install | bash`);
 # the legacy `opencode-ai` package is the frozen v1 line.
 variable "OPENCODE_VERSION" {
-  default = "2.4.5"
+  default = "2.5.1"
 }
 variable "DSH_VERSION" {
   default = "0.2.2-rc.5" # upstream "latest" dist-tag is itself an rc — accepted
@@ -95,7 +98,7 @@ variable "DSH_VERSION" {
 # above (which governs only the opencode TUI flavor). Node ≥ 24.14
 # required; the pinned Node LTS in this file satisfies it.
 variable "OPENCHAMBER_VERSION" {
-  default = "2.9.0"
+  default = "2.10.0"
 }
 
 # --- shared args (everything below needs the pinned base ref) --------------------

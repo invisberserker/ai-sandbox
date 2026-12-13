@@ -42,7 +42,13 @@ Notes:
   releases within the major it reads from docker-bake.hcl. Moving majors
   (e.g. 26 → 28) is a deliberate, manual edit of that file.
 - `PYTHON_VERSION` is **not** auto-bumped — a minor bump changes
-  interpreter semantics; do it by hand in `docker-bake.hcl`.
+  interpreter semantics; do it by hand in `docker-bake.hcl`. It
+  deliberately stays on 3.14 (checked 2026-12): the core data stack has
+  3.15 wheels, but TensorFlow 2.22, ONNX Runtime 1.32 and scikit-image
+  0.26 top out at 3.14, so a general-purpose sandbox would regress on
+  those installs. Revisit when they publish 3.15 wheels (or the sandbox
+  no longer needs them); per-project `UV_PYTHON=3.15` already works via
+  uv's managed download.
 - Want to pin a project to a known-good day? Its `.sandbox.env`:
   `IMAGE_TAG=20261120` — `just build` stamps date tags alongside
   `:latest` on every run, and the pin applies to every flavor of the
