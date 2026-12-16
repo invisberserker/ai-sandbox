@@ -161,12 +161,12 @@ compose vm project *args:
     g="/mnt/projects/$base"
     cfg_dir="{{cfg_root}}/$base"
     cfg_g="{{cfg_in_vm}}/$base"
-    [ -d "$d" ] || { echo "no project dir ~/ai-projects/$base (try: just new $base)" >&2; exit 1; }
+    [ -d "$d" ] || { echo "no project dir ~/ai-projects/$base (try: box new $base)" >&2; exit 1; }
     if [ ! -f "$cfg_dir/.sandbox.env" ]; then
         if [ -f "$d/.sandbox.env" ]; then
-            echo "legacy in-workspace config found in ~/ai-projects/$base — run: just new $base (migrates it)" >&2
+            echo "legacy in-workspace config found in ~/ai-projects/$base — run: box new $base (migrates it)" >&2
         else
-            echo "no ~/.config/ai-sandbox-projects/$base/.sandbox.env (try: just new $base)" >&2
+            echo "no ~/.config/ai-sandbox-projects/$base/.sandbox.env (try: box new $base)" >&2
         fi
         exit 1
     fi
@@ -254,7 +254,7 @@ vm-up name=vm_name:
     set --
     if [ -f "$LIMA_ENV" ]; then
         if [ "$exists" = 1 ]; then
-            echo "VM '$vm' exists — .lima.env applies at creation only (just vm-rebuild to apply)" >&2
+            echo "VM '$vm' exists — .lima.env applies at creation only (box vm-rebuild to apply)" >&2
         else
             while IFS='=' read -r k v; do
                 case "$k" in ''|'#'*) continue ;; esac
@@ -294,9 +294,9 @@ vm-up name=vm_name:
     just -f {{justfile()}} seed-secrets "$vm"
     just -f {{justfile()}} _gateway_sync "$vm"
     if [ "$vm" = "{{vm_name}}" ]; then
-        echo "VM '$vm' up. Next: just build && just verify"
+        echo "VM '$vm' up. Next: box build && box verify"
     else
-        echo "VM '$vm' up. Next: just build $vm && just verify $vm"
+        echo "VM '$vm' up. Next: box build $vm && box verify $vm"
     fi
 
 # vm-stop [NAME] — stop the VM; nothing is deleted.
@@ -347,7 +347,7 @@ status name=vm_name:
           'docker --version; dpkg -s sysbox-ce 2>/dev/null | grep ^Version; docker info 2>/dev/null | grep -i "^ *Runtimes:"'
         echo "-- local images --"
         limactl shell "$vm" -- bash -lc \
-          'docker images | grep -E "ai-(whiteboard|opencode|deepseek|chamber|pi)" || echo "  (none — run: just build)"'
+          'docker images | grep -E "ai-(whiteboard|opencode|deepseek|chamber|pi)" || echo "  (none — run: box build)"'
     fi
 
 # ─── images ───────────────────────────────────────────────────────────────────
@@ -377,7 +377,7 @@ _bake group name:
 bump-agents:
     bash "{{repo_dir}}/scripts/bump.sh" --agents
 
-# bump-all — refresh every toolchain/base pin, then `just build && just verify`.
+# bump-all — refresh every toolchain/base pin, then `box build && box verify`.
 [group('images')]
 bump-all:
     bash "{{repo_dir}}/scripts/bump.sh" --all
@@ -439,7 +439,7 @@ ls vm=vm_name:
         msg="no projects yet"
         pad=$(( 30 - ${#msg} ))
         if [ "$pad" -lt 1 ]; then pad=1; fi
-        printf '  %s%s%s\n' "${dc}${msg}${rc}" "$(printf '%*s' "$pad" '')" "just new my-project"
+        printf '  %s%s%s\n' "${dc}${msg}${rc}" "$(printf '%*s' "$pad" '')" "box new my-project"
         exit 0
     fi
 
@@ -465,9 +465,9 @@ ls vm=vm_name:
     fi
     have() { printf '%s\n' "$1" | grep -qxF -- "$2" 2>/dev/null; }
     state_for() { # <flavor-name> — sets state/glyph/scolor/hint
-        state="stopped"; glyph="○"; scolor="$dc"; hint="just up $1"
+        state="stopped"; glyph="○"; scolor="$dc"; hint="box up $1"
         if printf '%s\n' "$running" | grep -qxF -- "$1-agent-1" 2>/dev/null; then
-            state="up"; glyph="●"; scolor="$gc"; hint="just attach $1"
+            state="up"; glyph="●"; scolor="$gc"; hint="box attach $1"
         elif printf '%s\n' "$running" | grep -qE -- "^$1-agent-run-" 2>/dev/null; then
             state="shell"; glyph="◐"; scolor="$yc"; hint="one-off session"
         fi
@@ -506,8 +506,8 @@ ls vm=vm_name:
     n="$(printf '%s\n' "$dirs" | wc -l | tr -d ' ')"
     echo "~/ai-projects — ${n} project$( [ "$n" = 1 ] || echo s )${summary}"
     if [ "$vm_ok" != 1 ]; then
-        vm_hint="just vm-up"
-        if [ "$vm" != "{{vm_name}}" ]; then vm_hint="just vm-up $vm"; fi
+        vm_hint="box vm-up"
+        if [ "$vm" != "{{vm_name}}" ]; then vm_hint="box vm-up $vm"; fi
         printf '%s\n' "${yc}! VM '$vm' is not running — flavors/states hidden (start: ${vm_hint})${rc}"
     fi
     echo
@@ -530,9 +530,9 @@ ls vm=vm_name:
         printf '%s %s%s\n' "${dc}${g1}${rc}" "${bold}${name}${rc}" "$mark"
         if [ ! -f "$cfg_file" ]; then
             if [ -f "$d/.sandbox.env" ]; then
-                note_row "$cbar" "legacy config" "just new ${name}"
+                note_row "$cbar" "legacy config" "box new ${name}"
             else
-                note_row "$cbar" "no config" "just new ${name}"
+                note_row "$cbar" "no config" "box new ${name}"
             fi
             continue
         fi
@@ -632,7 +632,7 @@ ls vm=vm_name:
             fi
         done
         if [ "$used" = 0 ]; then
-            note_row "$cbar" "no sandboxes yet" "just up ${name}"
+            note_row "$cbar" "no sandboxes yet" "box up ${name}"
         fi
     done < <(printf '%s\n' "$dirs")
 
@@ -670,7 +670,7 @@ new name:
             exit 1 ;;
         *-dsh|*-chamber|*-pi|*-clean)
             suffix="${p##*-}"
-            echo "project name '$p' ends in the reserved -$suffix flavor suffix — create the bare dir: just new ${p%-$suffix}, then: just up $p" >&2
+            echo "project name '$p' ends in the reserved -$suffix flavor suffix — create the bare dir: box new ${p%-$suffix}, then: box up $p" >&2
             exit 1 ;;
     esac
     d="$HOME/ai-projects/$p"
@@ -713,11 +713,11 @@ new name:
     if [ "$(limactl list "{{vm_name}}" --format '{{"{{"}}.Status{{"}}"}}' 2>/dev/null || true)" = "Running" ]; then
         just -f {{justfile()}} _gateway_sync "{{vm_name}}"
     fi
-    echo "enter with:   just up $p          (OpenCode TUI; then: just attach $p)"
-    echo "web UI:       just up $p-dsh      (DeepSeek Harness; URL printed after start)"
-    echo "web UI:       just up $p-chamber  (OpenChamber, OpenCode engine; URL + password after start)"
-    echo "agent TUI:    just up $p-pi       (Pi coding agent; run 'pi' inside)"
-    echo "no agent:     just up $p-clean    (ai-whiteboard toolchains)"
+    echo "enter with:   box up $p          (OpenCode TUI; then: box attach $p)"
+    echo "web UI:       box up $p-dsh      (DeepSeek Harness; URL printed after start)"
+    echo "web UI:       box up $p-chamber  (OpenChamber, OpenCode engine; URL + password after start)"
+    echo "agent TUI:    box up $p-pi       (Pi coding agent; run 'pi' inside)"
+    echo "no agent:     box up $p-clean    (ai-whiteboard toolchains)"
 
 # Long agent sessions: `just up` + `just attach` + tmux inside.
 
@@ -733,9 +733,9 @@ shell name vm=vm_name:
     running="$(just -f {{justfile()}} running_containers "$vm" "$p")"
     if [ -n "$running" ]; then
         if printf '%s' "$running" | grep -qx "$p-agent-1"; then
-            echo "'$p' is already up — use: just attach $p  (a second container would put two inner dockerds on one store)" >&2
+            echo "'$p' is already up — use: box attach $p  (a second container would put two inner dockerds on one store)" >&2
         else
-            echo "a live just-shell session for '$p' holds the inner docker store:" >&2
+            echo "a live box shell session for '$p' holds the inner docker store:" >&2
             printf '  %s\n' $running >&2
             echo "return to that session, or remove it first: limactl shell $vm -- docker rm -f <name>" >&2
         fi
@@ -774,7 +774,7 @@ up name vm=vm_name:
     running="$(just -f {{justfile()}} running_containers "$vm" "$p")"
     strays="$(printf '%s' "$running" | grep -vx "$p-agent-1" || true)"
     if [ -n "$strays" ]; then
-        echo "a live just-shell session for '$p' holds the inner docker store:" >&2
+        echo "a live box shell session for '$p' holds the inner docker store:" >&2
         printf '  %s\n' $strays >&2
         echo "remove it before starting the up sandbox: limactl shell $vm -- docker rm -f <name>" >&2
         exit 1
@@ -797,14 +797,14 @@ up name vm=vm_name:
         port="$(sed -n 's/^DSH_PORT=//p' "$f" 2>/dev/null | tail -1 \
           | sed 's/[[:space:]]*#.*$//; s/^[[:space:]]*//; s/[[:space:]]*$//')"
         echo "DSH web UI:  http://localhost:${port:-3080}"
-        echo "first auth:  just logs $p — open the /deepseek?token=… link it prints"
+        echo "first auth:  box logs $p — open the /deepseek?token=… link it prints"
         ;;
       *-chamber)
         f="{{cfg_root}}/${p%-chamber}/.sandbox.env"
         port="$(sed -n 's/^CHAMBER_PORT=//p' "$f" 2>/dev/null | tail -1 \
           | sed 's/[[:space:]]*#.*$//; s/^[[:space:]]*//; s/[[:space:]]*$//')"
         echo "OpenChamber web UI:  http://localhost:${port:-3090}"
-        echo "UI password:         just logs $p — the launcher prints it on every boot"
+        echo "UI password:         box logs $p — the launcher prints it on every boot"
         ;;
     esac
 
@@ -858,7 +858,7 @@ logs name first="" second="":
     esac
     running="$(just -f {{justfile()}} running_containers "$vm" "$p")"
     if ! printf '%s' "$running" | grep -qx "$p-agent-1"; then
-        echo "no running sandbox '$p' — if you are in a just shell session, its log is the raw TUI escape stream (terminal-flooding; see docs/FAQ.md)" >&2
+        echo "no running sandbox '$p' — if you are in a box shell session, its log is the raw TUI escape stream (terminal-flooding; see docs/FAQ.md)" >&2
         exit 1
     fi
     # Default mirrors docker logs / kubectl logs: print the last 100
@@ -917,12 +917,12 @@ rollback name ts="" vm=vm_name:
         echo "== snapshots for '$base' (~/.ai-snapshots/$base) =="
         snaps="$(ls -1 "$snap_root" 2>/dev/null | grep -E '^[0-9]{8}-[0-9]{6}$' | sort -r || true)"
         if [ -z "$snaps" ]; then
-            echo "  (none yet — taken automatically before just up / just shell)"
+            echo "  (none yet — taken automatically before box up / box shell)"
             exit 0
         fi
         printf '  %s\n' $snaps
         echo
-        echo "restore with:  just rollback $base <timestamp>"
+        echo "restore with:  box rollback $base <timestamp>"
         exit 0
     fi
     [[ "$ts" =~ ^[0-9]{8}-[0-9]{6}$ ]] || { echo "invalid snapshot timestamp '$ts' (expected YYYYMMDD-HHMMSS)" >&2; exit 1; }
@@ -937,7 +937,7 @@ rollback name ts="" vm=vm_name:
         if [ -n "$active" ]; then
             echo "refusing rollback: running sandbox container(s) for '$base':" >&2
             printf '  %s\n' "$active" >&2
-            echo "stop them first (e.g. just clean $base)" >&2
+            echo "stop them first (e.g. box clean $base)" >&2
             exit 1
         fi
     fi
@@ -1038,7 +1038,7 @@ expose name spec="" vm=vm_name:
           p="$1"
           cid="$(docker ps -q --filter "label=com.docker.compose.project=$p" | head -1)"
           if [ -z "$cid" ]; then
-            echo "no running sandbox for $p (try: just up $p or a live just shell)" >&2
+            echo "no running sandbox for $p (try: box up $p or a live box shell)" >&2
             exit 1
           fi
           echo "== listeners inside $p =="
@@ -1051,7 +1051,7 @@ expose name spec="" vm=vm_name:
               done | sort -un
             fi
           ) | sed "/^$/d" | while read -r port; do
-            echo "  :$port    →    just expose $p $port"
+            echo "  :$port    →    box expose $p $port"
           done
           echo
           echo "== relays for $p =="
@@ -1076,7 +1076,7 @@ expose name spec="" vm=vm_name:
       host="${spec%%:*}"
       cid="$(docker ps -q --filter "label=com.docker.compose.project=$p" | head -1)"
       if [ -z "$cid" ]; then
-        echo "no running sandbox $p to relay from (try: just up $p or a live just shell)" >&2
+        echo "no running sandbox $p to relay from (try: box up $p or a live box shell)" >&2
         exit 1
       fi
       docker rm -f "$p-expose-$host" >/dev/null 2>&1 || true
@@ -1088,7 +1088,7 @@ expose name spec="" vm=vm_name:
            alpine/socat "tcp-listen:$host,fork,reuseaddr" "tcp:agent:$target" >/dev/null; then
         echo "could not claim VM port $host (a window or another relay holds it?)" >&2
         echo "note: the VM gateway :4000 and mirror :5000 are reserved — cannot be exposed" >&2
-        echo "try another Mac-side number:  just expose $p ALT:$target" >&2
+        echo "try another Mac-side number:  box expose $p ALT:$target" >&2
         exit 1
       fi
       echo "exposed: Mac localhost:$host → $p:$target"
@@ -1110,7 +1110,7 @@ unexpose name spec="" vm=vm_name:
     spec="{{spec}}"
     vm="{{vm}}"
     if [ "$p" != "--all" ] && [ "$spec" = "--all" ]; then
-        echo "--all replaces the project name, not the spec: just unexpose --all [VM]" >&2
+        echo "--all replaces the project name, not the spec: box unexpose --all [VM]" >&2
         exit 1
     fi
     if [ "$p" = "--all" ]; then
@@ -1260,4 +1260,4 @@ nuke name=vm_name:
     read -r -p "DELETE VM '$vm' (all volumes/caches/images die; rebuild = vm-rebuild)? [y/N] " a
     [ "$a" = "y" ] || exit 0
     limactl delete -f "$vm"
-    echo "gone. recreate with: just vm-up $vm && just build $vm"
+    echo "gone. recreate with: box vm-up $vm && box build $vm"
