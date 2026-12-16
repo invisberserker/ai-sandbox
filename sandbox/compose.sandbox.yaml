@@ -61,6 +61,9 @@ services:
     # inner containers, and starves runaway `while :; fork` loops before
     # they take the VM down.
     pids_limit: ${SANDBOX_PIDS:-2048}
+    # Prevent core dumps from writing in-memory tokens or session data to volumes.
+    ulimits:
+      core: 0
 
     # ---- Reach the VM-hosted services (gateway :4000, mirror :5000) ----------
     extra_hosts:
