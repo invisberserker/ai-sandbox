@@ -1,0 +1,17 @@
+# Placeholder token maps used before `gateway-apply-tokens.sh` populates
+# /run/ai-gateway/tokens.caddy. Every header maps to "" (denied with 401).
+map {http.request.header.Authorization} {ai_oc_auth} {
+	default ""
+}
+map {http.request.header.X-Api-Key} {ai_oc_xapi} {
+	default ""
+}
+map {http.request.header.X-Goog-Api-Key} {ai_oc_xgoog} {
+	default ""
+}
+map {http.request.header.Authorization} {ai_ds_auth} {
+	default ""
+}
+map {http.request.header.X-Api-Key} {ai_ds_xapi} {
+	default ""
+}

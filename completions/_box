@@ -1,0 +1,141 @@
+#compdef box
+# Zsh completion for `box` (installed copy of bin/box -> ~/.dev/box).
+# See docs/HOST-SETUP.md for installation into ~/.zfunc/_box.
+
+_box_projects_bare() {
+    local root="${AI_PROJECTS_DIR:-$HOME/ai-projects}"
+    local -a projs
+    [[ -d "$root" ]] || return 0
+    local d
+    for d in "$root"/*(/N); do
+        projs+=("${d:t}")
+    done
+    _describe -t projects 'project' projs
+}
+
+_box_projects_flavored() {
+    local root="${AI_PROJECTS_DIR:-$HOME/ai-projects}"
+    local -a items
+    [[ -d "$root" ]] || return 0
+    local d base
+    for d in "$root"/*(/N); do
+        base="${d:t}"
+        items+=("$base" "${base}-dsh" "${base}-chamber" "${base}-pi" "${base}-clean")
+    done
+    _describe -t project-flavors 'project[-flavor]' items
+}
+
+_box_vms() {
+    local -a vms
+    if (( $+commands[limactl] )); then
+        vms=(${(f)"$(limactl list -q 2>/dev/null)"})
+    fi
+    (( ${#vms} )) && _describe -t vms 'VM' vms
+}
+
+_box_snapshots() {
+    local proj="$1"
+    local base="$proj"
+    case "$base" in
+        *-dsh)     base="${base%-dsh}" ;;
+        *-chamber) base="${base%-chamber}" ;;
+        *-pi)      base="${base%-pi}" ;;
+        *-clean)   base="${base%-clean}" ;;
+    esac
+    local snap_dir="$HOME/.ai-snapshots/$base"
+    [[ -d "$snap_dir" ]] || return 0
+    local -a snaps
+    local s
+    for s in "$snap_dir"/[0-9](#c8)-[0-9](#c6)(/N); do
+        snaps+=("${s:t}")
+    done
+    snaps=(${(Oa)snaps})
+    (( ${#snaps} )) && _describe -t snapshots 'snapshot timestamp' snaps
+}
+
+_box() {
+    local repo="${AI_SANDBOX_DIR:-$HOME/ai-projects/ai-sandbox}"
+    local justfile="$repo/Justfile"
+
+    if (( CURRENT == 2 )); then
+        local -a cmds
+        local line name desc
+        if [[ -f "$justfile" ]] && (( $+commands[just] )); then
+            while IFS= read -r line; do
+                if [[ "$line" =~ ^[[:space:]]+([a-z0-9][a-z0-9_-]*)(.*)$ ]]; then
+                    name="${match[1]}"
+                    desc="${match[2]}"
+                    if [[ "$desc" == *" # "* ]]; then
+                        desc="${desc#* # }"
+                    else
+                        desc=""
+                    fi
+                    cmds+=("${name}:${desc}")
+                fi
+            done < <(just --justfile "$justfile" --list --unsorted 2>/dev/null)
+        fi
+        _describe -t commands 'box command' cmds
+        return
+    fi
+
+    local cmd="${words[2]}"
+    case "$cmd" in
+        vm-up|vm-stop|vm-shell|vm-rebuild|status|nuke|build|verify|ls|activate|seed-secrets|gateway-reload)
+            if (( CURRENT == 3 )); then
+                _box_vms
+            fi
+            ;;
+        new)
+            if (( CURRENT == 3 )); then
+                _box_projects_bare
+            fi
+            ;;
+        shell|up|attach|clean|purge)
+            if (( CURRENT == 3 )); then
+                _box_projects_flavored
+            elif (( CURRENT == 4 )); then
+                _box_vms
+            fi
+            ;;
+        logs)
+            if (( CURRENT == 3 )); then
+                _box_projects_flavored
+            elif (( CURRENT == 4 || CURRENT == 5 )); then
+                local -a flags
+                flags=('-f:follow log output' '--follow:follow log output')
+                _describe -t flags 'flag' flags
+                _box_vms
+            fi
+            ;;
+        expose)
+            if (( CURRENT == 3 )); then
+                _box_projects_flavored
+            elif (( CURRENT == 4 )); then
+                _box_vms
+            elif (( CURRENT == 5 )); then
+                _box_vms
+            fi
+            ;;
+        unexpose)
+            if (( CURRENT == 3 )); then
+                local -a extra
+                extra=('--all:release every relay on the VM')
+                _describe -t flags 'scope' extra
+                _box_projects_flavored
+            elif (( CURRENT == 4 || CURRENT == 5 )); then
+                _box_vms
+            fi
+            ;;
+        rollback)
+            if (( CURRENT == 3 )); then
+                _box_projects_bare
+            elif (( CURRENT == 4 )); then
+                _box_snapshots "${words[3]}"
+            elif (( CURRENT == 5 )); then
+                _box_vms
+            fi
+            ;;
+    esac
+}
+
+_box "$@"

@@ -42,7 +42,7 @@ variable "IMAGE_TAG" {
 
 # --- base image (digest-pinned: reproducible; `just bump-all` refreshes it) ----
 variable "UBUNTU_DIGEST" {
-  default = "sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391"
+  default = "sha256:b70dd3c4c01054b2d52f59986b17a9b070612a0a8eee1bc8a8dde885bd120e18"
 }
 
 # --- node-core (stable-ish cadence) ----------------------------------------------
@@ -61,7 +61,7 @@ variable "TYPESCRIPT_VERSION" {
 
 # --- shared toolchains (monthly-ish cadence — `just bump-all`) ---------------------
 variable "UV_VERSION" {
-  default = "0.13.15"
+  default = "0.13.16"
 }
 # Python stays on 3.14, not 3.15 (checked 2026-12): the core data stack
 # has 3.15 wheels, but TensorFlow 2.22, ONNX Runtime 1.32 and
@@ -93,7 +93,7 @@ variable "OPENCODE_VERSION" {
   default = "2.5.1"
 }
 variable "DSH_VERSION" {
-  default = "0.2.2-rc.5" # upstream "latest" dist-tag is itself an rc — accepted
+  default = "0.3.0-rc.3" # upstream "latest" dist-tag is itself an rc — accepted
 }
 # OpenChamber (the chamber flavor) is a single pin for TWO pieces: the
 # OpenChamber web workspace AND the OpenCode server it bundles — its
@@ -101,7 +101,7 @@ variable "DSH_VERSION" {
 # above (which governs only the opencode TUI flavor). Node ≥ 24.14
 # required; the pinned Node LTS in this file satisfies it.
 variable "OPENCHAMBER_VERSION" {
-  default = "2.10.0"
+  default = "2.10.2"
 }
 # Pi (the pi flavor) ships as @earendil-works/pi-coding-agent on npm;
 # installed with --ignore-scripts (upstream's install contract — pi needs

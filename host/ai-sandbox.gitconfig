@@ -1,0 +1,10 @@
+# Belt-and-suspenders global gitconfig include for macOS GUI Git clients / IDEs.
+# Copy OUTSIDE ~/ai-projects to ~/.config/git/ai-sandbox.gitconfig and append
+# an [includeIf "gitdir:~/ai-projects/"] block at the END of ~/.gitconfig
+# (see docs/HOST-SETUP.md).
+#
+# Caveat: in Git, repo-local .git/config still overrides [includeIf] settings,
+# which is why host/ai-git-guard.zsh is the primary CLI enforcement.
+[core]
+	hooksPath = /dev/null
+	fsmonitor = false

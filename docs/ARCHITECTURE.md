@@ -8,9 +8,13 @@ section here first.
 
 ```
 Tier 0  macOS host
-        Source of truth for code (~/ai-projects/<proj>) and secrets
-        (~/.ai-secrets, 0600, shared into the VM read-only). The stack can
-        write only ~/ai-projects; nothing else on the Mac is touched.
+        Source of truth for code (~/ai-projects/<proj>), per-project
+        sandbox config (~/.config/ai-sandbox-projects/<proj>, shared
+        into the VM read-only), and secrets (~/.ai-secrets, 0600,
+        streamed into VM RAM on `vm-up` / `seed-secrets`, never mounted).
+        The stack can write only ~/ai-projects (plus
+        ~/.config/ai-sandbox-projects on `just new`); nothing else on
+        the Mac is touched.
 
 Tier 1  Lima VM "ai-box"  (vm/ai-box.yaml)
         A disposable appliance: outer dockerd, sysbox runtime, credential
@@ -28,12 +32,16 @@ Tier 2  Per-flavor sandboxes  (sandbox/compose.sandbox.yaml)
 ### Tier 0 boundary
 
 Lima mounts exactly two paths: `~/ai-projects → /mnt/projects` (writable)
-and `~/.ai-secrets → /mnt/secrets` (read-only). The rest of the Mac home
-does not exist from the VM's perspective — not read-only, absent. This is
-the strongest isolation property in the whole design and it costs nothing.
-Keeping the secrets share read-only means a full VM compromise can read
-the key file (the gateway must) but can never tamper with or delete the
-Mac's only copy. Everything else (user namespaces, cgroup limits, the
+and `~/.config/ai-sandbox-projects → /mnt/sandbox-cfg` (read-only). The
+rest of the Mac home — including `~/.ai-secrets` — does not exist from
+the VM's perspective: not read-only, absent. This is the strongest
+isolation property in the whole design and it costs nothing. Keeping
+per-project configs (`.sandbox.env`, `.ai.env`) outside the writable
+workspace mount means an agent in `/workspace` cannot rewrite its own
+CPU/RAM/PID ceilings, ports, or startup env. Real API keys are streamed
+over SSH on `just vm-up` / `just seed-secrets` into RAM-only tmpfs
+(`/run/ai-gateway/secrets.env`), so they never sit on the VM disk or in
+a virtiofs share. Everything else (user namespaces, cgroup limits, the
 gateway) is defense-in-depth behind it.
 
 ### Tier 1: why one VM and not N
@@ -149,12 +157,16 @@ Two conventions matter if you edit the Dockerfile:
 
 ## Credential gateway
 
-Pattern lifted from Docker sbx, self-hosted: sandboxes hold format-valid
-dummy keys and gateway-routed base URLs. The gateway is **protocol-blind**:
-it strips a route prefix, forwards the rest of the path to one fixed
-upstream, and swaps the dummy `Authorization` value for the real key. It
-does not know model ids and does not translate OpenAI/Anthropic/Gemini
-payloads — those stay with the harness and the upstream.
+Pattern lifted from Docker sbx, self-hosted: sandboxes hold per-project
+phantom tokens (`SANDBOX_OPENCODE_TOKEN`, `SANDBOX_DEEPSEEK_TOKEN` in
+`~/.config/ai-sandbox-projects/<p>/.sandbox.env`) and gateway-routed base
+URLs. The gateway is **protocol-blind**: it enforces an L7 method + path
+allowlist per upstream, authenticates the project's phantom token
+against `/run/ai-gateway/tokens.caddy`, strips the route prefix, forwards
+the rest of the path to one fixed upstream, and swaps in the real key
+from `/run/ai-gateway/secrets.env`. It does not know model ids and does
+not translate OpenAI/Anthropic/Gemini payloads — those stay with the
+harness and the upstream.
 
 Two active routes, one per upstream:
 
@@ -181,14 +193,18 @@ Two active routes, one per upstream:
   flavor's baked `models.json` provider override — all point at
   `/deepseek/v1`.
 
-The gateway listens on the VM's docker0 bridge
-(`host.docker.internal:4000`); Caddy terminates plain HTTP, injects the
-real key header, and proxies over TLS upstream. For gateway-routed
-providers, real keys exist only in `/etc/ai-gateway/secrets.env`
-(root:root 0600, seeded from the Mac), never in any env visible to a
-sandbox. The commented `/foo` block in
-`gateway/Caddyfile` is the gateway-isolated template for a third-party
-provider; per-CLI usage is in [AGENT-CONFIG.md](AGENT-CONFIG.md).
+The gateway listens only on the VM's docker0 bridge
+(`host.docker.internal:4000`, never `127.0.0.1` — so Lima never exposes
+`:4000` on macOS localhost); Caddy terminates plain HTTP, enforces L7
+allowlists + per-project phantom tokens, injects the real key header, and
+proxies over TLS upstream while writing scrubbed JSON audit logs to
+`/var/log/ai-gateway/access.log`. For gateway-routed providers, real
+keys exist on disk only on the Mac (`~/.ai-secrets/`) and in VM RAM
+(`/run/ai-gateway/secrets.env`, root:root 0600, streamed from the Mac),
+never on the VM disk or in any env visible to a sandbox. The commented
+`/foo` block in `gateway/Caddyfile` is the gateway-isolated template for
+a third-party provider; per-CLI usage is in
+[AGENT-CONFIG.md](AGENT-CONFIG.md).
 
 Why base-URL swapping and not a MITM proxy by default: zero CA management,
 zero overhead on package traffic, deterministic routing; and every agent
@@ -196,14 +212,17 @@ in the set can be pointed at an OpenAI/Anthropic-compatible base URL.
 MITM remains the escalation when a tool hardcodes a provider host or uses
 interactive OAuth that a static key cannot replace.
 
-Why Caddy: path routing, header surgery, env-injected secrets, TLS
-verification/SNI on by default, and first-class streaming/WebSocket
-pass-through. nginx cannot read env vars without a render step (a second
-on-disk key copy), and its upstream TLS verification defaults are the
-wrong way for a process injecting live keys. The Caddyfile uses host-only
-upstreams; provider base paths are carried by the harness base URL, so
-there are no `rewrite` tricks to maintain. `caddy validate` runs during
-provisioning before the gateway restarts.
+Why Caddy: path routing, `map`-based phantom token verification, header
+surgery, env-injected secrets, TLS verification/SNI on by default,
+scrubbed structured JSON logging, zero-downtime `caddy reload` over its
+admin Unix socket (`/var/lib/caddy/admin.sock`), and first-class
+streaming/WebSocket pass-through. nginx cannot read env vars without a
+render step (a second on-disk key copy), and its upstream TLS
+verification defaults are the wrong way for a process injecting live
+keys. The Caddyfile uses host-only upstreams; provider base paths are
+carried by the harness base URL, so there are no `rewrite` tricks to
+maintain. `caddy validate` runs during provisioning and before the
+gateway starts or reloads.
 
 ## Registry mirror (and why image pulling repeats at all)
 
@@ -238,18 +257,28 @@ per project-flavor remains by design — the isolation you bought — and
 
 ## Ephemerality ladder
 
+0. **Auto APFS CoW snapshots (`just rollback <p>`)** — `just up` (when
+   not already running) and `just shell` snapshot `~/ai-projects/<p>` to
+   `~/.ai-snapshots/<p>/<timestamp>/` (`cp -cR`, keeping the newest 3),
+   giving instant workspace rollback across both tracked and untracked
+   files.
 1. **`just shell <p>[-dsh|-chamber|-pi|-clean]`** — new container each run: OS-level
    mutations (global packages, /etc, rogue cron) vanish; volumes persist.
 2. **`just purge <p>[-dsh|-chamber|-pi|-clean]`** — also deletes that flavor's volumes
    (inner images, caches, agent state; the `-dsh` form includes the
    `dsh-home` volume, the `-pi` form `pi-home`).
 3. **`just nuke` / `vm-rebuild`** — VM deleted; survivors are exactly the
-   things that live on the Mac (source, secrets template). The rebuild is
-   minutes because everything else is code.
+   things that live on the Mac (source, `~/.config/ai-sandbox-projects`,
+   `~/.ai-snapshots`, secrets). The rebuild is minutes because everything
+   else is code.
 
 ## Deliberately out of scope
 
-- mitmproxy egress allowlist (documented ladder step, not built)
+Planned Phase 2 defense-in-depth and ergonomics work (opt-in domain
+egress filtering, Mac-hosted gateway, Caddy-fronted web UIs,
+in-container Landlock, single-file sharing, audit CLI) is tracked in
+[ROADMAP.md](ROADMAP.md). Permanently out of scope:
+
 - X11/VNC GUI (browser port-forwards + IDE attach-into-container cover the
   real needs — see BOOTSTRAP §IDEs & agent GUIs)
 - multi-VM golden-image cloning (single-VM model made it moot)

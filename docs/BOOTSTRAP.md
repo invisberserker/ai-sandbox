@@ -18,7 +18,7 @@ web UIs — run inside sandboxes in the VM.
   ```
 
 - RAM sanity: see the sizing table in `vm/ai-box.yaml` (defaults assume a
-  32 GB Mac; override per-start with `limactl start --set '.memory=...'`).
+  32 GB Mac; customize at creation via `.lima.env` — see step 2).
 
 ## 1. Place the repo
 
@@ -38,9 +38,10 @@ just vm-up
 ```
 
 This runs `limactl start --name=ai-box vm/ai-box.yaml`: downloads the
-Ubuntu 24.04 arm64 cloud image, boots it under vz, and runs the seven
+Ubuntu 24.04 arm64 cloud image, boots it under vz, runs the seven
 provisioning steps (packages → kernel pin → docker-ce → sysbox → registry
-mirror → credential gateway → VM DNS resolver). Lima blocks until the
+mirror → credential gateway → VM DNS resolver), streams `~/.ai-secrets`
+into VM RAM, and syncs per-project phantom tokens. Lima blocks until the
 probes pass — a failed probe is a loud failure at boot, not a mystery
 later. First run: ~5 min.
 
@@ -88,20 +89,25 @@ just seed-secrets
 ```
 
 For gateway-routed providers, the keys now exist in exactly one file on
-the Mac — outside `~/ai-projects`, shared into the VM **read-only**
-(`/mnt/secrets`), so even a compromised VM cannot tamper with your only
-copy — plus one root-only file on the VM. Sandboxes never see either.
-Direct BYOK keys (OpenCode third-party providers) are the explicit
-exception.
+the Mac — outside `~/ai-projects` and never mounted into the VM.
+`just vm-up` and `just seed-secrets` stream them into RAM-only tmpfs
+(`/run/ai-gateway/secrets.env`, `0600` `root:root`) inside the VM. If
+the VM is ever started outside `just vm-up`, keys stay absent in RAM
+(provider requests fail loudly with 401) until `just seed-secrets` runs.
+Sandboxes never see any real key file. Direct BYOK keys (OpenCode
+third-party providers) are the explicit exception.
 
 After editing gateway *routes* (not keys), run `just gateway-reload` to
-copy the repo Caddyfile to the VM, validate it, and restart the gateway.
+copy the repo Caddyfile to the VM, validate it, gracefully reload the
+gateway, and sync project phantom tokens.
 
 ## 5. First sandbox
 
 ### OpenCode TUI
 
-First touch — a one-off session to sanity-check the machinery:
+First touch — a one-off session to sanity-check the machinery (once `box`
+is installed per [HOST-SETUP.md](HOST-SETUP.md), you can run `box ...`
+from any directory instead of `cd ~/ai-projects/ai-sandbox && just ...`):
 
 ```bash
 cd ~/ai-projects/ai-sandbox
@@ -201,39 +207,45 @@ four agent flavors.
 
 ## 6. Wiring a real repo
 
-`just new` writes exactly one file — `<project>/.sandbox.env` — so it is
-safe to run inside an existing checkout; it never touches repo content:
+`just new` ensures `~/ai-projects/<name>` exists and writes
+`~/.config/ai-sandbox-projects/<name>/.sandbox.env` — outside the
+writable workspace so it is safe on an existing checkout and untouchable
+by agents inside `/workspace` (re-running `just new` on an older repo
+also migrates any legacy in-workspace `.sandbox.env`/`.ai.env` files):
 
 ```bash
 git clone <url> ~/ai-projects/my-app
-just new my-app                # creates ~/ai-projects/my-app/.sandbox.env
+just new my-app                # creates ~/.config/ai-sandbox-projects/my-app/.sandbox.env
 just shell my-app
 ```
 
-The knobs file is deliberately **not** `.env`. Your repo probably has its
-own `.env` (the standard dotenv convention) — the sandbox never reads
-it, and your app never reads the sandbox's. Three files, three different
-consumers, no merging:
+The knobs file lives outside your repo and is deliberately **not**
+`.env`. Your repo probably has its own `.env` (the standard dotenv
+convention) — the sandbox never reads it, and your app never reads the
+sandbox's. Three files, three different consumers, no merging:
 
-| File | Who reads it | Enters the sandbox? |
-| --- | --- | --- |
-| `.env` | your application only | only if your app loads it |
-| `.sandbox.env` | docker compose (via the Justfile's `--env-file`) | not as a file — compose only substitutes its `${VAR}` placeholders when rendering the config; a value enters only where the compose files interpolate it into `environment:` (e.g. `DSH_PORT` in the dsh override, `CHAMBER_UI_PASSWORD` in the chamber override) |
-| `.ai.env` | compose `env_file` block | yes — every line is injected into the container at start |
-
-Per-machine knobs usually stay out of the repo: add `.sandbox.env` to
-the project's `.gitignore` unless you want to share the settings.
+| File | Where it lives | Who reads it | Enters the sandbox? |
+| --- | --- | --- | --- |
+| `.env` | `~/ai-projects/<name>/` | your application only | only if your app loads it |
+| `.sandbox.env` | `~/.config/ai-sandbox-projects/<name>/` | docker compose (via `--env-file` on `/mnt/sandbox-cfg:ro`) | not as a file — compose only substitutes its `${VAR}` placeholders when rendering the config; a value enters only where the compose files interpolate it into `environment:` (e.g. `DSH_PORT` in the dsh override, `CHAMBER_UI_PASSWORD` in the chamber override) |
+| `.ai.env` | `~/.config/ai-sandbox-projects/<name>/` | compose `env_file` block (via `/mnt/sandbox-cfg:ro`) | yes — every line is injected into the container at start |
 
 When you do want a `.ai.env` — entrypoint knobs, tool env, proxy vars,
 or the dummy key for an extra gateway route — copy
-`sandbox/ai.env.example`; it includes the full recipe for putting a
-third-party provider behind the gateway.
+`sandbox/ai.env.example` into `~/.config/ai-sandbox-projects/<name>/.ai.env`;
+it includes the full recipe for putting a third-party provider behind the
+gateway. Remove unused project configs from
+`~/.config/ai-sandbox-projects/<name>` when you delete a project (`just ls`
+flags stale config directories automatically).
 
-Git by default: the sandbox commits, you push from the Mac. For
-projects you offload completely — the agent commits AND pushes with
-its own dedicated key, no per-diff review — the recipe is in the same
-template and [SECURITY.md](SECURITY.md) → "Git auth" (one `.ai.env`
-line; per-repo deploy key recommended over an account key).
+Git by default: the sandbox commits, you push from the Mac — install the
+Mac-side `.git` guard and `[includeIf]` config in
+[HOST-SETUP.md](HOST-SETUP.md) so an agent cannot tamper with `.git/hooks`
+or `.git/config` to execute commands on your Mac. For projects you
+offload completely — the agent commits AND pushes with its own dedicated
+key, no per-diff review — the recipe is in `sandbox/ai.env.example` and
+[SECURITY.md](SECURITY.md) → "Git auth" (one `.ai.env` line; per-repo
+deploy key recommended over an account key).
 
 Or clone straight into the tree: `git clone <url> ~/ai-projects/my-app`,
 then `just new my-app` as above.
@@ -244,7 +256,7 @@ For known, contiguous dev ports, opt into a window in the project's
 `.sandbox.env` and run the sandbox in long mode:
 
 ```bash
-# in ~/ai-projects/proj-alpha/.sandbox.env
+# in ~/.config/ai-sandbox-projects/proj-alpha/.sandbox.env
 SANDBOX_PORTS=1
 PORT_BASE=5173
 PORT_BASE_END=5199
@@ -317,6 +329,8 @@ Notes:
 - Weekly: `just bump-agents && just build && just verify`
 - Something's off: `just verify`, then [RUNBOOK.md](RUNBOOK.md)
 - Every verb on one page: [COMMANDS.md](COMMANDS.md)
+- Mac ergonomics & `.git` guard (`box` shim, zsh completion): [HOST-SETUP.md](HOST-SETUP.md)
 - Reset one flavor: `just clean <p>[-dsh|-chamber|-pi|-clean]` / `just purge <p>[-dsh|-chamber|-pi|-clean]`
+- Restore workspace from auto APFS snapshot: `just rollback <p>`
 - Nuke & pave the VM: `just vm-rebuild`
 - Change VM size: set `cpus`/`memory`/`disk` in `.lima.env`, then `just vm-rebuild`

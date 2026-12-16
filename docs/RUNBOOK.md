@@ -49,7 +49,8 @@ Read this before debugging any port.
   boot token; chamber: UI password in `just logs <p>-chamber`).
 
 **Worked example — fullstack web app, TUI and web flavors up.** Project
-`webapp`, vite on sandbox :5173, API on :5174. In `webapp/.sandbox.env`:
+`webapp`, vite on sandbox :5173, API on :5174. In
+`~/.config/ai-sandbox-projects/webapp/.sandbox.env`:
 
 ```bash
 SANDBOX_PORTS=1
@@ -194,37 +195,48 @@ virtiofs files present as 65534:65534 inside the user namespace.
 
 ## Agent can't reach its provider (401/403/404/connection refused)
 
-1. `just verify` → gateway default-deny, `caddy validate`, and route checks.
-2. From inside the sandbox, test the exact base URL your harness uses:
+1. `just verify` → gateway default-deny, `caddy validate`, L7 checks, audit log, and route checks.
+2. From inside the sandbox, test the exact base URL your harness uses
+   (using the container's `$OPENCODE_API_KEY` / `$DEEPSEEK_API_KEY` phantom tokens):
 
    ```bash
    # OpenCode Go route (GET /v1/models is harmless)
-   curl -s -o /dev/null -w '%{http_code}\n' \
-     -H 'Authorization: Bearer oc_sk_sandbox_dummy' \
+   curl -s -w '\n%{http_code}\n' \
+     -H "Authorization: Bearer $OPENCODE_API_KEY" \
      http://host.docker.internal:4000/opencode-go/inference/go/v1/models
 
    # DeepSeek route
-   curl -s -o /dev/null -w '%{http_code}\n' \
-     -H 'Authorization: Bearer sk-deepseek-sandbox-dummy' \
+   curl -s -w '\n%{http_code}\n' \
+     -H "Authorization: Bearer $DEEPSEEK_API_KEY" \
      http://host.docker.internal:4000/deepseek/v1/models
    ```
 
-   200 = real key seeded and route works; 401 = route works, key missing or
-   rejected → `just seed-secrets`; 403 = route prefix wrong (default deny);
+   200 = real key seeded and route works; 401 with `ai-gateway: ...` =
+   project phantom token missing/not synced/revoked (`ALLOW_*=0`) → check
+   `.sandbox.env` and run `just gateway-reload` (or `just up`); 401 from
+   upstream = real key missing or rejected → `just seed-secrets`; 403 =
+   path not allowed by L7 fence or route prefix wrong (default deny);
    404/502 = path/base-URL drift or upstream unreachable.
-3. Connection refused = gateway down on the VM:
+3. Inspect the structured gateway audit log from the Mac:
+
+   ```bash
+   limactl shell ai-box -- sudo tail -f /var/log/ai-gateway/access.log \
+     | jq '{ts,project:.project,provider:.provider,method:.request.method,uri:.request.uri,status}'
+   ```
+
+4. Connection refused = gateway down on the VM:
    `systemctl status ai-gateway` inside `just vm-shell`.
-4. Edited a route in `gateway/Caddyfile`? The VM uses its own copy.
-   Run `just gateway-reload` (copy + validate + restart); `seed-secrets`
+5. Edited a route in `gateway/Caddyfile`? The VM uses its own copy.
+   Run `just gateway-reload` (copy + validate + graceful reload); `seed-secrets`
    only updates keys.
-5. A CLI that ignores base URLs (rare, usually proprietary builds): use
+6. A CLI that ignores base URLs (rare, usually proprietary builds): use
    the mitmproxy ladder (SECURITY.md), direct BYOK, or pin a version that
    honors a custom endpoint. Do not add per-model logic to Caddy.
-6. The provider's OWN auth error quoting the dummy — DeepSeek's
-   `Authentication Fails, Your api key: ****ummy is invalid` — means the
+7. The provider's OWN auth error quoting the phantom token — DeepSeek's
+   `Authentication Fails` error quoting your sandbox's key — means the
    request reached `api.deepseek.com` DIRECTLY, not through the gateway
-   (the gateway swaps the dummy in transit; a routed request can never
-   leak the dummy into an upstream error). In the opencode flavor, the
+   (the gateway swaps the phantom token in transit; a routed request can
+   never leak it into an upstream error). In the opencode flavor, the
    sandbox's `opencode.json` has lost (or pre-dates) the catalog
    `deepseek` endpoint-override: check
    `/root/.config/opencode/opencode.json` — volumes seeded before the
@@ -255,42 +267,41 @@ and real keys seeded (`just seed-secrets`) — bringing the stack up from
 a bare Mac: `just vm-up && just build && just seed-secrets && just
 verify`.
 
-1. **Observability on the gateway.** Add inside the site block of
-   `gateway/Caddyfile` (the repo copy on the Mac) — TEMP, remove when
-   done — then apply with `just gateway-reload`:
+1. **Temporary echo route on the gateway.** Production JSON audit logging
+   is already configured in `gateway/Caddyfile` (writing scrubbed logs to
+   `/var/log/ai-gateway/access.log`). For this probe, add ONLY a temporary
+   `handle /echo/*` block inside the site block of `gateway/Caddyfile`
+   (and if you also want raw un-scrubbed headers in journald during the
+   probe, temporarily remove the `fields { ... }` filter — restore it
+   when done!), then apply with `just gateway-reload`:
 
    ```caddyfile
-   	log {
-   		output stderr
-   		format console
-   	}
    	handle /echo/* {
    		respond "echo: method={http.request.method} uri={http.request.uri} auth=[{http.request.header.Authorization}] x-api-key=[{http.request.header.X-Api-Key}] x-goog-api-key=[{http.request.header.X-Goog-Api-Key}] anthropic-beta=[{http.request.header.Anthropic-Beta}] session=[{http.request.header.X-Opencode-Session}]"
    	}
    ```
 
-   From the Mac, follow the log (works from a second terminal):
+   From the Mac, follow the audit log (works from a second terminal):
 
    ```bash
-   limactl shell ai-box -- sudo journalctl -u ai-gateway -f
+   limactl shell ai-box -- sudo tail -f /var/log/ai-gateway/access.log | jq
    ```
 
-   Every request through the gateway now logs method, path, request
-   headers and response status. If the console lines are too dense,
-   switch `format console` to `format json` and filter with jq.
+   Every request through the gateway now logs method, path, project,
+   provider, and response status.
 
 2. **Plumbing check** from any sandbox — use a throwaway project so
-   the config edits below never touch a real one. NOTE: the
-   `host.docker.internal` name only exists INSIDE containers (docker's
-   extra_hosts); from the VM shell use `http://127.0.0.1:4000`, from the
-   Mac `http://localhost:4000`:
+   the config edits below never touch a real one. NOTE: `:4000` binds only
+   `docker0` (not `127.0.0.1`), so test from inside a sandbox or against
+   `$(ip -4 addr show dev docker0 | awk '/inet /{sub(/\/.*/,"",$2);print $2}')`
+   on the VM:
 
    ```bash
    just new probe && just shell probe
    ```
 
    ```bash
-   curl -s -H 'Authorization: Bearer oc_sk_sandbox_dummy' \
+   curl -s -H "Authorization: Bearer $OPENCODE_API_KEY" \
         -H 'x-api-key: canary-123' \
         http://host.docker.internal:4000/echo/ping
    ```
@@ -298,7 +309,7 @@ verify`.
    Expected response — both values mirrored back:
 
    ```
-   echo: method=GET uri=/echo/ping auth=[Bearer oc_sk_sandbox_dummy] x-api-key=[canary-123] x-goog-api-key=[] anthropic-beta=[] session=[]
+   echo: method=GET uri=/echo/ping auth=[Bearer oc_sk_...] x-api-key=[canary-123] x-goog-api-key=[] anthropic-beta=[] session=[]
    ```
 
    That confirms sandbox → gateway reachability and that the echo
@@ -330,9 +341,9 @@ verify`.
    the echo's plain-text reply is not valid model output. **That is the
    design**; the journal lines are the payload. The verdict:
 
-   - `Authorization: Bearer oc_sk_sandbox_dummy` on every family (the
+   - `Authorization: Bearer oc_sk_...` on every family (the
      gateway swaps it in transit) — expected.
-   - `x-goog-api-key=[oc_sk_sandbox_dummy]` on Gemini — observed,
+   - `x-goog-api-key=[oc_sk_...]` on Gemini — observed,
      already handled: the shipped route drops it (`header_up
      -x-goog-api-key`). Expect the drop, not a swap: upstream
      authenticates by Authorization for every family.
@@ -353,8 +364,9 @@ verify`.
 
    | Symptom | Meaning | Fix |
    | --- | --- | --- |
-   | 401 | route works; the real key is missing or rejected | `just seed-secrets` from the Mac |
-   | 403 | the request matched no route (default-deny) | base URL lost its `/opencode-go` prefix — check the sandbox config |
+   | 401 (`ai-gateway: ...`) | phantom token missing or revoked | `just gateway-reload` or check `ALLOW_OPENCODE_GO` |
+   | 401 (upstream) | route works; the real key is missing or rejected | `just seed-secrets` from the Mac |
+   | 403 | path disallowed by L7 fence or matched no route | base URL lost its `/opencode-go/inference/go/` prefix |
    | 404 / 502 | path / base-URL drift, or upstream unreachable | compare the logged path against the family table in step 3 |
    | one family 401s while the others 200, and step 3 showed its native key header | upstream reads the family-native header first | add a `header_up -<header>` drop line to the route (a value swap would inject it into every request), then `just gateway-reload` |
 
@@ -363,7 +375,7 @@ verify`.
 
    ```bash
    B=http://host.docker.internal:4000/opencode-go/inference/go/v1
-   K='Authorization: Bearer oc_sk_sandbox_dummy'
+   K="Authorization: Bearer $OPENCODE_API_KEY"
    # OpenCode Go 400s with MissingSessionID unless x-opencode-session
    # (its prompt-cache routing key, passed through by the gateway) is set:
    S="x-opencode-session: $(cat /proc/sys/kernel/random/uuid)"
@@ -381,11 +393,10 @@ verify`.
    rewriting. A `400 MissingSessionID` means the `S` header was dropped.
    Drop `-o /dev/null` to read the actual (error) bodies.
 
-6. **Cleanup.** Remove the TEMP `log` + `handle /echo/*` blocks from
-   `gateway/Caddyfile` and `just gateway-reload` — leaving them on is
-   harmless but noisy (the access log records every sandbox request).
-   Then `just purge <throwaway-project>` to wipe the probe project's
-   volume; its config was already repaired by step 4's sed.
+6. **Cleanup.** Remove ONLY the temporary `handle /echo/*` block from
+   `gateway/Caddyfile` (keep the production `log { ... }` block!) and run
+   `just gateway-reload`. Then `just purge <throwaway-project>` to wipe the
+   probe project's volume; its config was already repaired by step 4's sed.
 
 Notes:
 
@@ -410,7 +421,8 @@ Notes:
   the route is wrong; 401 means the real key is missing on the VM.
 - If you open the UI via a different hostname/port, DSH's Host/Origin
   fence rejects it. Use `http://localhost:${DSH_PORT}`, or put the extra
-  authority in `DSH_TRUSTED_HOSTS` in the project's `.sandbox.env`
+  authority in `DSH_TRUSTED_HOSTS` in
+  `~/.config/ai-sandbox-projects/<project>/.sandbox.env`
   (space-separated; `just clean <project>-dsh` + `just up <project>-dsh`
   after changing it).
 - If the page is unreachable on the Mac, check that `just up <project>-dsh`
