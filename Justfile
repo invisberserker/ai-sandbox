@@ -280,7 +280,47 @@ ls vm=vm_name:
     #!/bin/bash
     set -euo pipefail
     root="$HOME/ai-projects"
-    [ -d "$root" ] || { echo "no ~/ai-projects yet (create one: just new <name>)"; exit 0; }
+    dirs=""
+    if [ -d "$root" ]; then
+        dirs="$(find -L "$root" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | LC_ALL=C sort)"
+    fi
+
+    # ANSI color/links only on a TTY, and NO_COLOR always wins.
+    color=0
+    if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then color=1; fi
+    if [ "$color" = 1 ]; then
+        bold=$'\033[1m'; dc=$'\033[2m'; rc=$'\033[0m'
+        gc=$'\033[32m'; yc=$'\033[33m'; cc=$'\033[36m'
+    else
+        bold=""; dc=""; rc=""; gc=""; yc=""; cc=""
+    fi
+
+    # Relays wrap at the value column (col 20). Five pairs still fit at
+    # 80 columns; only longer lists spill onto a hanging-indent line.
+    cols="${COLUMNS:-}"
+    if [ -t 1 ]; then
+        tc="$(tput cols 2>/dev/null || true)"
+        if [ -n "$tc" ]; then cols="$tc"; fi
+    fi
+    case "$cols" in ''|*[!0-9]*) cols=80 ;; esac
+    if [ "$cols" -lt 30 ]; then cols=30; fi
+
+    note_row() { # <cbar> <message> <command> — command lands in the action column
+        local cbar="$1" msg="$2" cmd="$3" pad
+        pad=$(( 29 - ${#msg} ))
+        if [ "$pad" -lt 1 ]; then pad=1; fi
+        printf '%s%s%s%s\n' "${dc}${cbar}${rc}" "${dc}${msg}${rc}" "$(printf '%*s' "$pad" '')" "$cmd"
+    }
+
+    if [ -z "$dirs" ]; then
+        echo "~/ai-projects — 0 projects"
+        echo
+        msg="no projects yet"
+        pad=$(( 30 - ${#msg} ))
+        if [ "$pad" -lt 1 ]; then pad=1; fi
+        printf '  %s%s%s\n' "${dc}${msg}${rc}" "$(printf '%*s' "$pad" '')" "just new my-project"
+        exit 0
+    fi
 
     # One VM roundtrip: running container names + volume names. A flavor
     # counts as USED when its inner-docker-data volume exists — both
@@ -303,32 +343,71 @@ ls vm=vm_name:
         relaymap="$(printf '%s\n' "$vm_out" | sed -n '/^==relay==$/,$p' | sed '1d')"
     fi
     have() { printf '%s\n' "$1" | grep -qxF -- "$2" 2>/dev/null; }
+    state_for() { # <flavor-name> — sets state/glyph/scolor/hint
+        state="stopped"; glyph="○"; scolor="$dc"; hint="just up $1"
+        if printf '%s\n' "$running" | grep -qxF -- "$1-agent-1" 2>/dev/null; then
+            state="up"; glyph="●"; scolor="$gc"; hint="just attach $1"
+        elif printf '%s\n' "$running" | grep -qE -- "^$1-agent-run-" 2>/dev/null; then
+            state="shell"; glyph="◐"; scolor="$yc"; hint="one-off session"
+        fi
+    }
 
-    if [ -t 1 ]; then
-        gc=$'\033[32m'; yc=$'\033[36m'; dc=$'\033[2m'; rc=$'\033[0m'
-    else gc=""; yc=""; dc=""; rc=""; fi
-
-    dirs="$(find -L "$root" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | LC_ALL=C sort)"
-    if [ -z "$dirs" ]; then
-        echo "~/ai-projects is empty (create one: just new <name>)"
-        exit 0
+    # Count visible states for the title summary (only when the VM answered).
+    n_up=0; n_shell=0; n_stopped=0
+    if [ "$vm_ok" = 1 ]; then
+        while IFS= read -r d; do
+            [ -f "$d/.sandbox.env" ] || continue
+            pname="${d##*/}"
+            for f in "" "-dsh" "-chamber" "-pi" "-clean"; do
+                fname="${pname}${f}"
+                if have "$volumes" "${fname}_inner-docker-data"; then
+                    state_for "$fname"
+                    case "$state" in
+                        up)    n_up=$(( n_up + 1 )) ;;
+                        shell) n_shell=$(( n_shell + 1 )) ;;
+                        *)     n_stopped=$(( n_stopped + 1 )) ;;
+                    esac
+                fi
+            done
+        done < <(printf '%s\n' "$dirs")
     fi
+    summary=""
+    if [ "$vm_ok" = 1 ] && [ $(( n_up + n_shell + n_stopped )) -gt 0 ]; then
+        if [ $(( n_up + n_shell )) -gt 0 ]; then
+            summary=" (${gc}${n_up} up${rc}"
+            if [ "$n_shell" -gt 0 ]; then summary="${summary}${dc},${rc} ${yc}${n_shell} shell${rc}"; fi
+            summary="${summary}${dc})${rc}"
+        else
+            summary=" ${dc}(${n_stopped} stopped)${rc}"
+        fi
+    fi
+
     n="$(printf '%s\n' "$dirs" | wc -l | tr -d ' ')"
-    echo "~/ai-projects — ${n} project$( [ "$n" = 1 ] || echo s )"
+    echo "~/ai-projects — ${n} project$( [ "$n" = 1 ] || echo s )${summary}"
     if [ "$vm_ok" != 1 ]; then
-        echo "${dc}VM '{{vm}}' is not running — flavors/states unknown (just vm-up)${rc}"
+        vm_hint="just vm-up"
+        if [ "{{vm}}" != "{{vm_name}}" ]; then vm_hint="just vm-up {{vm}}"; fi
+        printf '%s\n' "${yc}! VM '{{vm}}' is not running — flavors/states hidden (start: ${vm_hint})${rc}"
     fi
     echo
 
+    # Layout (visible columns): flavor rows start with 6 columns of tree,
+    # label 10 + 3 gap + "glyph state" 9 (state padded to 7) + 4 gap, so
+    # every action begins at column 33. Endpoint rows are children of
+    # their flavor row: 9 columns of guide, 6-wide label + 4 gap, so
+    # values begin at column 20. The action is the last column, so long
+    # names/commands never disturb the alignment of anything else.
+    indent15="$(printf '%*s' 15 '')"
+    saw_relays=0
     last="$(printf '%s\n' "$dirs" | tail -1)"
-    printf '%s\n' "$dirs" | while IFS= read -r d; do
+    while IFS= read -r d; do
         name="${d##*/}"
         if [ "$d" = "$last" ]; then g1="└─"; cbar="   "; else g1="├─"; cbar="│  "; fi
         mark=""
         [ "$d" = "{{repo_dir}}" ] && mark="  ${dc}(this repo)${rc}"
-        printf '%s %s%s\n' "$g1" "$name" "$mark"
+        printf '%s %s%s\n' "${dc}${g1}${rc}" "${bold}${name}${rc}" "$mark"
         if [ ! -f "$d/.sandbox.env" ]; then
-            printf '%s%s\n' "$cbar" "${dc}no .sandbox.env — just new ${name}${rc}"
+            note_row "$cbar" "no .sandbox.env" "just new ${name}"
             continue
         fi
         if [ "$vm_ok" != 1 ]; then continue; fi
@@ -342,28 +421,40 @@ ls vm=vm_name:
                 *)          label="clean" ;;
             esac
             fname="${name}${f}"
-            have "$volumes" "${fname}_inner-docker-data" || continue
+            if ! have "$volumes" "${fname}_inner-docker-data"; then continue; fi
             used=1
-            state="stopped"; glyph="${dc}○${rc}"; hint="just up ${fname}"
-            if printf '%s\n' "$running" | grep -qxF -- "${fname}-agent-1" 2>/dev/null; then
-                state="up"; glyph="${gc}●${rc}"; hint="just attach ${fname}"
-            elif printf '%s\n' "$running" | grep -qE -- "^${fname}-agent-run-" 2>/dev/null; then
-                state="shell"; glyph="${yc}◐${rc}"; hint="one-off session"
-            fi
+
+            # More flavors after this one in the project? The flavor gets
+            # ├─ and its child guides keep a vertical │ in column 4.
+            later=""
+            case "$f" in
+                "")         for g in -dsh -chamber -pi -clean; do if have "$volumes" "${name}${g}_inner-docker-data"; then later=1; fi; done ;;
+                "-dsh")     for g in -chamber -pi -clean; do if have "$volumes" "${name}${g}_inner-docker-data"; then later=1; fi; done ;;
+                "-chamber") for g in -pi -clean; do if have "$volumes" "${name}${g}_inner-docker-data"; then later=1; fi; done ;;
+                "-pi")      if have "$volumes" "${name}-clean_inner-docker-data"; then later=1; fi ;;
+            esac
+            if [ -n "$later" ]; then cg="├─"; vbar="│"; else cg="└─"; vbar=" "; fi
+
+            # State colors the whole status, not just the glyph.
+            state_for "$fname"
+            state_pad="$(printf '%-7s' "$state")"
+            status="${scolor}${glyph} ${state_pad}${rc}"
+            printf '%s %-10s   %s    %s\n' "${dc}${cbar}${cg}${rc}" "$label" "$status" "$hint"
+
             # The web flavors show their macOS URL (the port from the
             # project's flavor-agnostic .sandbox.env) in every state —
             # `just ls` is where you look up where to point the browser.
-            extra=""
+            weburl=""
             case "$f" in
                 -dsh)
                     port="$(sed -n 's/^DSH_PORT=//p' "$d/.sandbox.env" 2>/dev/null | tail -1 \
                         | sed 's/[[:space:]]*#.*$//; s/^[[:space:]]*//; s/[[:space:]]*$//')"
-                    extra="  http://localhost:${port:-3080}"
+                    weburl="http://localhost:${port:-3080}"
                     ;;
                 -chamber)
                     port="$(sed -n 's/^CHAMBER_PORT=//p' "$d/.sandbox.env" 2>/dev/null | tail -1 \
                         | sed 's/[[:space:]]*#.*$//; s/^[[:space:]]*//; s/[[:space:]]*$//')"
-                    extra="  http://localhost:${port:-3090}"
+                    weburl="http://localhost:${port:-3090}"
                     ;;
             esac
             relays="$(printf '%s\n' "$relaymap" | awk -v p="${fname}-expose-" '
@@ -373,24 +464,59 @@ ls vm=vm_name:
                     if (t == "") t = h
                     printf "%s:%s\n", h, t
                 }' 2>/dev/null | sort -n | tr '\n' ' ' | sed 's/ *$//' || true)"
-            [ -n "$relays" ] && extra="${extra}    relays ${relays}"
-            # tree glyph: └─ on the flavor used last within this project
-            later=""
-            case "$f" in
-                "")         for g in -dsh -chamber -pi -clean; do have "$volumes" "${name}${g}_inner-docker-data" && later=1; done ;;
-                "-dsh")     for g in -chamber -pi -clean; do have "$volumes" "${name}${g}_inner-docker-data" && later=1; done ;;
-                "-chamber") for g in -pi -clean; do have "$volumes" "${name}${g}_inner-docker-data" && later=1; done ;;
-                "-pi")      have "$volumes" "${name}-clean_inner-docker-data" && later=1 ;;
-            esac
-            if [ -n "$later" ]; then cg="├─"; else cg="└─"; fi
-            printf '%s%s %-10s %s %-7s  %s%s\n' "$cbar" "${cg}" "$label" "$glyph" "$state" "$hint" "$extra"
+
+            if [ -n "$weburl" ] || [ -n "$relays" ]; then
+                if [ -n "$weburl" ]; then
+                    if [ -n "$relays" ]; then wconn="├─"; else wconn="└─"; fi
+                    if [ "$color" = 1 ]; then
+                        if [ "$state" = "up" ]; then
+                            osc_open=$'\033]8;;'"${weburl}"$'\033\\'
+                            osc_close=$'\033]8;;\033\\'
+                            url_style="${cc}${osc_open}${weburl}${osc_close}${rc}"
+                        else
+                            # `just shell` uses compose run, which does not
+                            # publish service ports; only up is a live URL.
+                            url_style="${dc}${weburl}${rc}"
+                        fi
+                    else
+                        url_style="$weburl"
+                    fi
+                    printf '%s  %s %s    %s\n' \
+                        "${dc}${cbar}${vbar}${rc}" "${dc}${wconn}${rc}" "${dc}web UI${rc}" "$url_style"
+                fi
+                if [ -n "$relays" ]; then
+                    rprefix="${dc}${cbar}${vbar}${rc}  ${dc}└─${rc} ${dc}relays${rc}    "
+                    rcont="${dc}${cbar}${vbar}${rc}${indent15}"
+                    max=$(( cols - 19 ))
+                    rline=""
+                    for tok in $relays; do
+                        if [ -z "$rline" ]; then
+                            rline="$tok"
+                        elif [ $(( ${#rline} + 2 + ${#tok} )) -le "$max" ]; then
+                            rline="${rline}  ${tok}"
+                        else
+                            printf '%s%s\n' "$rprefix" "$rline"
+                            rprefix="$rcont"
+                            rline="$tok"
+                        fi
+                    done
+                    if [ -n "$rline" ]; then printf '%s%s\n' "$rprefix" "$rline"; fi
+                    saw_relays=1
+                fi
+            fi
         done
         if [ "$used" = 0 ]; then
-            printf '%s%s\n' "$cbar" "${dc}no sandboxes yet — just up ${name}${rc}"
+            note_row "$cbar" "no sandboxes yet" "just up ${name}"
         fi
-    done
-    echo
-    printf '%s\n' "${dc}● up   ◐ one-off shell   ○ stopped (volumes kept)${rc}"
+    done < <(printf '%s\n' "$dirs")
+
+    if [ "$vm_ok" = 1 ]; then
+        echo
+        printf '%s\n' "${gc}● up${rc}   ${yc}◐ one-off shell${rc}   ${dc}○ stopped (volumes kept)${rc}"
+        if [ "$saw_relays" = 1 ]; then
+            printf '%s\n' "${dc}relays = Mac → sandbox${rc}"
+        fi
+    fi
 
 # new NAME — scaffold ~/ai-projects/NAME for any flavor suffix.
 [group('projects')]
