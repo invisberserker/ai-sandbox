@@ -6,11 +6,12 @@ forwards the rest of the path to one fixed upstream, and replaces the dummy
 `Authorization` value with the real key. It does not parse model ids or
 translate OpenAI/Anthropic/Gemini payloads.
 
-For gateway-routed providers, all keys inside sandboxes are format-valid
-dummies. Real keys live on disk only on the Mac (`~/.ai-secrets/ai-gateway.env`) and in VM RAM (`/run/ai-gateway/secrets.env`),
-seeded from `~/.ai-secrets/ai-gateway.env` on the Mac (shared read-only
-into the VM). Direct BYOK (see below) is the explicit exception: those
-real keys live in the sandbox.
+For gateway-routed providers, all keys inside sandboxes are per-project
+phantom tokens. Real keys live on disk only on the Mac
+(`~/.ai-secrets/ai-gateway.env`, never mounted into the VM) and are
+streamed over SSH into VM RAM (`/run/ai-gateway/secrets.env`) by
+`just vm-up` / `just seed-secrets`. Direct BYOK (see below) is the
+explicit exception: those real keys live in the sandbox.
 
 ## Gateway routes
 
@@ -114,9 +115,9 @@ Picking a DeepSeek model in `/models` then works: the TUI sends
 `Bearer <project-phantom-token>` to `/deepseek/v1/chat/completions`,
 and the gateway swaps in `REAL_DEEPSEEK_API_KEY` in transit.
 
-Without the override, the catalog provider sends the dummy straight to
+Without the override, the catalog provider sends the phantom token straight to
 `https://api.deepseek.com` — the failure mode is DeepSeek's
-`Authentication Fails, Your api key: ****ummy is invalid`. The tempting
+`Authentication Fails` error quoting the sandbox's phantom token. The tempting
 in-TUI fix, `/connect` with your real DeepSeek key, is the anti-pattern:
 it stores the real key inside the sandbox (`/root/.local` auth store),
 where a prompt-injected agent can exfiltrate it. The endpoint override
@@ -178,10 +179,28 @@ none in this stack).
 
    ```caddyfile
    # gateway/Caddyfile — uncomment the commented /openai block
-   handle_path /openai/* {
-       reverse_proxy https://api.openai.com {
-           header_up Host api.openai.com
-           header_up Authorization "Bearer {env.REAL_OPENAI_API_KEY}"
+   handle /openai/* {
+       route {
+           log_append provider "openai"
+           @oai_denied not {
+               method GET POST
+               path /openai/v1/*
+           }
+           handle @oai_denied {
+               log_append project "denied"
+               respond "ai-gateway: path not allowed\n" 403
+           }
+           vars ai_project ""
+           @oai_auth expression `{ai_ds_auth} != ""`
+           vars @oai_auth ai_project {ai_ds_auth}
+           log_append project {vars.ai_project}
+           @oai_unauth expression `{vars.ai_project} == ""`
+           respond @oai_unauth "ai-gateway: missing or invalid project token\n" 401
+           uri strip_prefix /openai
+           reverse_proxy https://api.openai.com {
+               header_up Host api.openai.com
+               header_up Authorization "Bearer {env.REAL_OPENAI_API_KEY}"
+           }
        }
    }
    ```
@@ -189,10 +208,10 @@ none in this stack).
    Then `just seed-secrets && just gateway-reload` (the route validates
    before it is installed).
 
-2. Sandbox env: the compose dummies already provide `OPENAI_API_KEY`,
+2. Sandbox env: the compose phantom tokens already provide `OPENAI_API_KEY`,
    but `OPENAI_BASE_URL` points at the DeepSeek route. Point it at the
-   new route in the project's `.ai.env` (loaded into the container at
-   start):
+   new route in `~/.config/ai-sandbox-projects/<project>/.ai.env` (loaded
+   into the container at start):
 
    ```bash
    OPENAI_BASE_URL=http://host.docker.internal:4000/openai/v1
@@ -234,11 +253,29 @@ BYOK note below for one-off providers.
 2. Uncomment and edit the template block in `gateway/Caddyfile`:
 
    ```caddyfile
-   handle_path /foo/* {
-       reverse_proxy https://api.foo.com {
-           header_up Host api.foo.com
-           header_up Authorization "Bearer {env.REAL_FOO_API_KEY}"
-           # header_up x-api-key "{env.REAL_FOO_API_KEY}"  # only if needed
+   handle /foo/* {
+       route {
+           log_append provider "foo"
+           @foo_denied not {
+               method GET POST
+               path /foo/v1/*
+           }
+           handle @foo_denied {
+               log_append project "denied"
+               respond "ai-gateway: path not allowed\n" 403
+           }
+           vars ai_project ""
+           @foo_auth expression `{ai_ds_auth} != ""`
+           vars @foo_auth ai_project {ai_ds_auth}
+           log_append project {vars.ai_project}
+           @foo_unauth expression `{vars.ai_project} == ""`
+           respond @foo_unauth "ai-gateway: missing or invalid project token\n" 401
+           uri strip_prefix /foo
+           reverse_proxy https://api.foo.com {
+               header_up Host api.foo.com
+               header_up Authorization "Bearer {env.REAL_FOO_API_KEY}"
+               # header_up x-api-key "{env.REAL_FOO_API_KEY}"  # only if needed
+           }
        }
    }
    ```
@@ -272,16 +309,16 @@ BYOK note below for one-off providers.
    The base URL replaces the provider origin (`https://api.foo.com`) with
    the gateway route (`http://host.docker.internal:4000/foo`) and keeps the
    native path (`/v1`). The dummy key goes in the `FOO_API_KEY` env var in
-   that project's `.ai.env` (template: `sandbox/ai.env.example`, including
-   a fully worked Kimi example) — v2 reads credentials from `env`, never
-   from the config file. No per-model or per-protocol rules are added to
-   Caddy.
+   `~/.config/ai-sandbox-projects/<project>/.ai.env` (template:
+   `sandbox/ai.env.example`, including a fully worked Kimi example) — v2
+   reads credentials from `env`, never from the config file. No per-model
+   or per-protocol rules are added to Caddy.
 
 4. Seed the new key and apply the route:
 
    ```bash
    just seed-secrets
-   just gateway-reload     # copies Caddyfile to the VM, validates, restarts
+   just gateway-reload     # copies Caddyfile to the VM, validates, gracefully reloads
    ```
 
 ### Direct BYOK (the escape hatch)
@@ -317,8 +354,9 @@ server to the sandbox's eth0 address on port 3080, trusts
 The compose override publishes `127.0.0.1:${DSH_PORT}:3080` on the VM;
 lima forwards it to the Mac.
 
-Each concurrent DSH project needs its own `DSH_PORT` in its
-`.sandbox.env` (3080, 3081, 3082, ...). The DSH UI port is always
+Each concurrent DSH project needs its own `DSH_PORT` in
+`~/.config/ai-sandbox-projects/<project>/.sandbox.env` (3080, 3081,
+3082, ...). The DSH UI port is always
 published; the dev-server window (`DSH_PORT_BASE`) is opt-in with
 `SANDBOX_PORTS=1` and needs its own range per concurrent DSH project.
 Other flavors ignore both.
@@ -460,11 +498,11 @@ just up chamber-proj-chamber
 Open that URL in a browser on the Mac. The launcher
 (`/usr/local/bin/chamber-web`) prints the UI password on every boot —
 `just logs chamber-proj-chamber` shows it. Set `CHAMBER_UI_PASSWORD` in
-the project's `.sandbox.env` for a stable password across container
-recreates. Each concurrent chamber project needs its own `CHAMBER_PORT`
-(3090, 3091, 3092, ...); the dev-server window (`CHAMBER_PORT_BASE`)
-is opt-in with `SANDBOX_PORTS=1` and needs its own range. Other flavors
-ignore both.
+`~/.config/ai-sandbox-projects/<project>/.sandbox.env` for a stable
+password across container recreates. Each concurrent chamber project
+needs its own `CHAMBER_PORT` (3090, 3091, 3092, ...); the dev-server
+window (`CHAMBER_PORT_BASE`) is opt-in with `SANDBOX_PORTS=1` and needs
+its own range. Other flavors ignore both.
 
 The browser can install the workspace as a **PWA** (address-bar
 "Install" — localhost is a secure context). OpenChamber's mobile apps
@@ -474,9 +512,10 @@ scope. The sandbox holds only an outbound connection; the relay cannot
 read session content, and per-device tokens are revocable in the same
 settings. Direct LAN pairing doesn't exist behind the Lima VM's NAT —
 "Anywhere" (relay) is the intended scope. A self-hosted relay is
-possible via `OPENCHAMBER_RELAY_URL` in the project's `.ai.env` if you
-want zero vendor-relay metadata; the default relay sees only encrypted
-frames and connection times.
+possible via `OPENCHAMBER_RELAY_URL` in
+`~/.config/ai-sandbox-projects/<project>/.ai.env` if you want zero
+vendor-relay metadata; the default relay sees only encrypted frames and
+connection times.
 
 ### Provider wiring
 
@@ -592,7 +631,7 @@ catalog fields Pi's `models.json` loader doesn't carry).
 ### `PI_OFFLINE=1` is pinned — do not unset it
 
 `compose.pi.yaml` sets `PI_OFFLINE=1` in the compose `environment:`
-(which beats a project's `.ai.env`, deliberately). Beyond telemetry
+(which beats `~/.config/ai-sandbox-projects/<project>/.ai.env`, deliberately). Beyond telemetry
 posture (version check, self-update, package-manager network all off;
 the baked settings also set `enableAnalytics: false`), it is
 **routing-load-bearing**: online, Pi periodically overlays a newer
@@ -655,28 +694,35 @@ dummy `OPENCODE_API_KEY`.
 
 ## Troubleshooting wiring
 
-- **403 from the gateway** — the route prefix is wrong or missing. The
-  gateway default-denies anything not matching an active route.
-- **401 from the upstream** — the route works but the real key is missing
-  or rejected. Check `just seed-secrets` and the Mac-side secrets file.
-- **The upstream's own auth error quotes the dummy** (DeepSeek:
-  `Authentication Fails, Your api key: ****ummy is invalid`) — the
-  request bypassed the gateway and hit the provider origin directly; a
-  routed request can never leak the dummy upstream. In the opencode
-  flavor the sandbox's `opencode.json` has lost (or pre-dates) the
-  catalog `deepseek` endpoint-override — hand-edit it in the sandbox or
-  purge the project. Do not "fix" it with `/connect` and the real key
+- **403 from the gateway** — the path is blocked by the L7 inference
+  allowlist (e.g. account/billing paths) or the route prefix is wrong.
+  The gateway default-denies anything outside the allowed inference
+  paths.
+- **401 from the gateway (`ai-gateway: ...`)** — the project's phantom
+  token is missing/unsynced or disabled (`ALLOW_OPENCODE_GO=0` /
+  `ALLOW_DEEPSEEK=0`). Check
+  `~/.config/ai-sandbox-projects/<project>/.sandbox.env` and run
+  `just gateway-reload` (or `just up`).
+- **401 from the upstream** — the route and phantom token passed, but the
+  real key is missing or rejected. Check `just seed-secrets` and
+  `~/.ai-secrets/ai-gateway.env`.
+- **The upstream's own auth error quoting the sandbox's phantom token** —
+  the request bypassed the gateway and hit the provider origin directly;
+  a routed request can never leak the phantom token upstream. In the
+  opencode flavor the sandbox's `opencode.json` has lost (or pre-dates)
+  the catalog `deepseek` endpoint-override — hand-edit it in the sandbox
+  or purge the project. Do not "fix" it with `/connect` and the real key
   (direct BYOK: the real key lands inside the sandbox).
 - **404/502** — path/base-URL drift or upstream unreachable. Check the
   sandbox base URL against the route table: the native path after the route
   prefix must be exactly what the harness normally sends.
 - **DSH page loads but API calls fail** — check `just logs <p>-dsh`;
   confirm the provider base URL is `/deepseek/v1` and `DEEPSEEK_API_KEY`
-  is the dummy.
+  is the phantom token.
 - **DSH rejects the Host header** — the launcher trusts
   `localhost:${DSH_PORT}`; if you open a different hostname/port, add a
   `DSH_TRUSTED_HOSTS` env or adjust `compose.dsh.yaml`.
-- **Pi OpenCode Go model 404s / dummy reaches the real upstream** — the
+- **Pi OpenCode Go model 404s / phantom token reaches the real upstream** — the
   catalog rewrite was undone or never applied. The usual cause is a
   pi.dev catalog overlay cached on the `pi-home` volume from a run
   without `PI_OFFLINE=1` (see "Flavor: pi" above): `just purge <p>-pi`
@@ -684,8 +730,7 @@ dummy `OPENCODE_API_KEY`.
   `/root/.pi/agent/models-store.json` also clears the cached overlay.
   An image whose build skipped the rewrite fails `just verify`
   ("bundle+catalog rewritten") before it can ship.
-- **Pi DeepSeek model quotes the dummy upstream** (`Authentication
-  Fails, Your api key: ****ummy is invalid`) — the baked `models.json`
+- **Pi DeepSeek model quotes the phantom token upstream** — the baked `models.json`
   override is missing from that project's volume (pre-pi-flavor volume
   or hand-edited away): re-seed with `just purge <p>-pi`, or restore the
   `deepseek` provider `baseUrl` shown in "Flavor: pi" above. Never

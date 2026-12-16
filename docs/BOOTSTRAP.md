@@ -18,7 +18,7 @@ web UIs — run inside sandboxes in the VM.
   ```
 
 - RAM sanity: see the sizing table in `vm/ai-box.yaml` (defaults assume a
-  32 GB Mac; override per-start with `limactl start --set '.memory=...'`).
+  32 GB Mac; customize at creation via `.lima.env` — see step 2).
 
 ## 1. Place the repo
 
@@ -38,9 +38,10 @@ just vm-up
 ```
 
 This runs `limactl start --name=ai-box vm/ai-box.yaml`: downloads the
-Ubuntu 24.04 arm64 cloud image, boots it under vz, and runs the seven
+Ubuntu 24.04 arm64 cloud image, boots it under vz, runs the seven
 provisioning steps (packages → kernel pin → docker-ce → sysbox → registry
-mirror → credential gateway → VM DNS resolver). Lima blocks until the
+mirror → credential gateway → VM DNS resolver), streams `~/.ai-secrets`
+into VM RAM, and syncs per-project phantom tokens. Lima blocks until the
 probes pass — a failed probe is a loud failure at boot, not a mystery
 later. First run: ~5 min.
 
@@ -97,13 +98,16 @@ Sandboxes never see any real key file. Direct BYOK keys (OpenCode
 third-party providers) are the explicit exception.
 
 After editing gateway *routes* (not keys), run `just gateway-reload` to
-copy the repo Caddyfile to the VM, validate it, and restart the gateway.
+copy the repo Caddyfile to the VM, validate it, gracefully reload the
+gateway, and sync project phantom tokens.
 
 ## 5. First sandbox
 
 ### OpenCode TUI
 
-First touch — a one-off session to sanity-check the machinery:
+First touch — a one-off session to sanity-check the machinery (once `box`
+is installed per [HOST-SETUP.md](HOST-SETUP.md), you can run `box ...`
+from any directory instead of `cd ~/ai-projects/ai-sandbox && just ...`):
 
 ```bash
 cd ~/ai-projects/ai-sandbox
@@ -234,11 +238,14 @@ gateway. Remove unused project configs from
 `~/.config/ai-sandbox-projects/<name>` when you delete a project (`just ls`
 flags stale config directories automatically).
 
-Git by default: the sandbox commits, you push from the Mac. For
-projects you offload completely — the agent commits AND pushes with
-its own dedicated key, no per-diff review — the recipe is in the same
-template and [SECURITY.md](SECURITY.md) → "Git auth" (one `.ai.env`
-line; per-repo deploy key recommended over an account key).
+Git by default: the sandbox commits, you push from the Mac — install the
+Mac-side `.git` guard and `[includeIf]` config in
+[HOST-SETUP.md](HOST-SETUP.md) so an agent cannot tamper with `.git/hooks`
+or `.git/config` to execute commands on your Mac. For projects you
+offload completely — the agent commits AND pushes with its own dedicated
+key, no per-diff review — the recipe is in `sandbox/ai.env.example` and
+[SECURITY.md](SECURITY.md) → "Git auth" (one `.ai.env` line; per-repo
+deploy key recommended over an account key).
 
 Or clone straight into the tree: `git clone <url> ~/ai-projects/my-app`,
 then `just new my-app` as above.
@@ -322,6 +329,8 @@ Notes:
 - Weekly: `just bump-agents && just build && just verify`
 - Something's off: `just verify`, then [RUNBOOK.md](RUNBOOK.md)
 - Every verb on one page: [COMMANDS.md](COMMANDS.md)
+- Mac ergonomics & `.git` guard (`box` shim, zsh completion): [HOST-SETUP.md](HOST-SETUP.md)
 - Reset one flavor: `just clean <p>[-dsh|-chamber|-pi|-clean]` / `just purge <p>[-dsh|-chamber|-pi|-clean]`
+- Restore workspace from auto APFS snapshot: `just rollback <p>`
 - Nuke & pave the VM: `just vm-rebuild`
 - Change VM size: set `cpus`/`memory`/`disk` in `.lima.env`, then `just vm-rebuild`

@@ -53,7 +53,8 @@ Notes:
   those installs. Revisit when they publish 3.15 wheels (or the sandbox
   no longer needs them); per-project `UV_PYTHON=3.15` already works via
   uv's managed download.
-- Want to pin a project to a known-good day? Its `.sandbox.env`:
+- Want to pin a project to a known-good day? Its
+  `~/.config/ai-sandbox-projects/<project>/.sandbox.env`:
   `IMAGE_TAG=20261120` — `just build` stamps date tags alongside
   `:latest` on every run, and the pin applies to every flavor of the
   project (they are built together). `IMAGE_TAG` accepts any tag on the
@@ -86,8 +87,11 @@ just vm-rebuild       # limactl delete + start + build
 What survives (because it lives on the Mac):
 
 - all project source (`~/ai-projects/*`),
-- the secrets file (`~/.ai-secrets/ai-gateway.env`) — provisioning
-  re-seeds the gateway automatically at boot from the read-only share.
+- per-project sandbox configs (`~/.config/ai-sandbox-projects/*`),
+- APFS workspace snapshots (`~/.ai-snapshots/*`),
+- the secrets file (`~/.ai-secrets/ai-gateway.env`) — `just vm-up`
+  automatically streams keys into VM RAM (`/run/ai-gateway/secrets.env`)
+  and syncs project phantom tokens after boot.
 
 What dies (by design, all re-derivable):
 
@@ -103,13 +107,15 @@ What dies (by design, all re-derivable):
   cheap insurance is `just verify` after rebuild,
 - the registry mirror's cache (it refills as sandboxes pull).
 
-For size changes it's the same path — `limactl` can't resize a VM in
-place; pass overrides on the fresh start:
+For size changes, set `cpus`/`memory`/`disk` in `.lima.env` (template:
+`.lima.env.example`) and run `just vm-rebuild`. If you recreate manually
+with `limactl`:
 
 ```bash
 limactl stop ai-box && limactl delete ai-box
 limactl start --name=ai-box --set '.cpus=8' --set '.memory="24GiB"' \
     ~/ai-projects/ai-sandbox/vm/ai-box.yaml
+just vm-up            # applies docker group, RAM secrets, and phantom tokens
 just build
 ```
 
@@ -157,7 +163,11 @@ only serves bare `docker build` runs that skip bake. Refresh it with
 
 ## What updates NEVER touch
 
-- Project source (Mac), secrets (Mac), per-project `.sandbox.env`s.
-- Anything on the Mac outside `~/ai-projects`.
+- Project source (`~/ai-projects/*`), per-project configs
+  (`~/.config/ai-sandbox-projects/*`), APFS snapshots
+  (`~/.ai-snapshots/*`), and secrets (`~/.ai-secrets/ai-gateway.env`).
+- Anything on the Mac outside `~/ai-projects` (note: after pulling
+  updates to `bin/box`, `completions/_box`, or `host/*`, refresh your
+  installed Mac copies per [HOST-SETUP.md](HOST-SETUP.md)).
 - Other projects' volumes — `vm-rebuild` aside, motions 1-2 are
   per-image, motion 3 per-VM, never per-neighbor-project.

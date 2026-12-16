@@ -233,10 +233,10 @@ virtiofs files present as 65534:65534 inside the user namespace.
    the mitmproxy ladder (SECURITY.md), direct BYOK, or pin a version that
    honors a custom endpoint. Do not add per-model logic to Caddy.
 7. The provider's OWN auth error quoting the phantom token — DeepSeek's
-   `Authentication Fails, Your api key: ****ummy is invalid` — means the
+   `Authentication Fails` error quoting your sandbox's key — means the
    request reached `api.deepseek.com` DIRECTLY, not through the gateway
-   (the gateway swaps the dummy in transit; a routed request can never
-   leak the dummy into an upstream error). In the opencode flavor, the
+   (the gateway swaps the phantom token in transit; a routed request can
+   never leak it into an upstream error). In the opencode flavor, the
    sandbox's `opencode.json` has lost (or pre-dates) the catalog
    `deepseek` endpoint-override: check
    `/root/.config/opencode/opencode.json` — volumes seeded before the
@@ -267,29 +267,28 @@ and real keys seeded (`just seed-secrets`) — bringing the stack up from
 a bare Mac: `just vm-up && just build && just seed-secrets && just
 verify`.
 
-1. **Observability on the gateway.** Add inside the site block of
-   `gateway/Caddyfile` (the repo copy on the Mac) — TEMP, remove when
-   done — then apply with `just gateway-reload`:
+1. **Temporary echo route on the gateway.** Production JSON audit logging
+   is already configured in `gateway/Caddyfile` (writing scrubbed logs to
+   `/var/log/ai-gateway/access.log`). For this probe, add ONLY a temporary
+   `handle /echo/*` block inside the site block of `gateway/Caddyfile`
+   (and if you also want raw un-scrubbed headers in journald during the
+   probe, temporarily remove the `fields { ... }` filter — restore it
+   when done!), then apply with `just gateway-reload`:
 
    ```caddyfile
-   	log {
-   		output stderr
-   		format console
-   	}
    	handle /echo/* {
    		respond "echo: method={http.request.method} uri={http.request.uri} auth=[{http.request.header.Authorization}] x-api-key=[{http.request.header.X-Api-Key}] x-goog-api-key=[{http.request.header.X-Goog-Api-Key}] anthropic-beta=[{http.request.header.Anthropic-Beta}] session=[{http.request.header.X-Opencode-Session}]"
    	}
    ```
 
-   From the Mac, follow the log (works from a second terminal):
+   From the Mac, follow the audit log (works from a second terminal):
 
    ```bash
-   limactl shell ai-box -- sudo journalctl -u ai-gateway -f
+   limactl shell ai-box -- sudo tail -f /var/log/ai-gateway/access.log | jq
    ```
 
-   Every request through the gateway now logs method, path, request
-   headers and response status. If the console lines are too dense,
-   switch `format console` to `format json` and filter with jq.
+   Every request through the gateway now logs method, path, project,
+   provider, and response status.
 
 2. **Plumbing check** from any sandbox — use a throwaway project so
    the config edits below never touch a real one. NOTE: `:4000` binds only
@@ -394,11 +393,10 @@ verify`.
    rewriting. A `400 MissingSessionID` means the `S` header was dropped.
    Drop `-o /dev/null` to read the actual (error) bodies.
 
-6. **Cleanup.** Remove the TEMP `log` + `handle /echo/*` blocks from
-   `gateway/Caddyfile` and `just gateway-reload` — leaving them on is
-   harmless but noisy (the access log records every sandbox request).
-   Then `just purge <throwaway-project>` to wipe the probe project's
-   volume; its config was already repaired by step 4's sed.
+6. **Cleanup.** Remove ONLY the temporary `handle /echo/*` block from
+   `gateway/Caddyfile` (keep the production `log { ... }` block!) and run
+   `just gateway-reload`. Then `just purge <throwaway-project>` to wipe the
+   probe project's volume; its config was already repaired by step 4's sed.
 
 Notes:
 
@@ -423,7 +421,8 @@ Notes:
   the route is wrong; 401 means the real key is missing on the VM.
 - If you open the UI via a different hostname/port, DSH's Host/Origin
   fence rejects it. Use `http://localhost:${DSH_PORT}`, or put the extra
-  authority in `DSH_TRUSTED_HOSTS` in the project's `.sandbox.env`
+  authority in `DSH_TRUSTED_HOSTS` in
+  `~/.config/ai-sandbox-projects/<project>/.sandbox.env`
   (space-separated; `just clean <project>-dsh` + `just up <project>-dsh`
   after changing it).
 - If the page is unreachable on the Mac, check that `just up <project>-dsh`

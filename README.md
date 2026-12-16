@@ -17,7 +17,7 @@ agents run wild without touching anything that matters.
 │  │   │ sandbox proj-a │  │ sandbox proj-b│  │ sandbox ...   │    │   │
 │  │   │ inner dockerd  │  │ inner dockerd │  │               │    │   │
 │  │   │ agent flavors  │  │ agent flavors │  │               │    │   │
-│  │   │ dummy keys only│  │               │  │               │    │   │
+│  │   │ phantom tokens │  │               │  │               │    │   │
 │  │   └───────────────┘  └───────────────┘  └───────────────┘    │   │
 │  └──────────────────────────────────────────────────────────────┘   │
 └──────────────────────────────────────────────────────────────────────┘
@@ -37,11 +37,14 @@ agents run wild without touching anything that matters.
   build caches and inner images persist in per-flavor volumes; the whole
   VM is reproducible from one YAML.
 - **Keys never enter a sandbox** — for gateway-routed providers, agents
-  hold format-valid dummy keys; a protocol-blind gateway on the VM swaps
-  them for real keys in transit. It forwards OpenCode Go's
+  hold per-project phantom tokens (`~/.config/ai-sandbox-projects/<proj>`);
+  real keys live on disk only on your Mac and are streamed into VM RAM at
+  boot. A protocol-blind gateway on the VM validates the phantom token,
+  enforces inference-only L7 paths, strips the prefix, swaps in the real
+  key, and writes scrubbed JSON audit logs. It forwards OpenCode Go's
   OpenAI/Anthropic/Gemini traffic untouched, and DeepSeek's official API
-  untouched. No per-model or per-protocol gateway logic. Direct BYOK is
-  the explicit exception (see the OpenCode flavor notes).
+  untouched. Direct BYOK is the explicit exception (see the OpenCode
+  flavor notes).
 - **Update-friendly** — image layers are ordered by churn so weekly agent
   CLI bumps rebuild in minutes (`just bump-agents && just build`).
 
@@ -102,7 +105,8 @@ proj-alpha-chamber` the OpenChamber one, `just up proj-alpha-pi` the Pi
 one, `just up proj-alpha-clean` the
 agent-free whiteboard, all mounting the same `~/ai-projects/proj-alpha`
 dir. They coexist as separate compose projects (disjoint containers,
-volumes, networks); `.sandbox.env` stays one flavor-agnostic file.
+volumes, networks); `~/.config/ai-sandbox-projects/proj-alpha/.sandbox.env`
+stays one flavor-agnostic file outside the writable workspace.
 
 The OpenCode flavor is also the base harness for third-party providers:
 use OpenCode's native provider catalog with direct BYOK, or add a
@@ -169,10 +173,11 @@ agent-less in all cases.
 
 | Task | Command |
 | --- | --- |
-| See what projects and sandboxes exist | `just ls` (tree: projects, used flavors, live states, web UI URLs) |
+| See what projects and sandboxes exist | `just ls` (tree: projects, used flavors, live states, web UI URLs, stale configs) |
 | Open a project for work (stays running) | `just up proj-alpha` — opencode / `just up proj-alpha-dsh` — deepseek / `just up proj-alpha-chamber` — chamber / `just up proj-alpha-pi` — pi |
 | Get back into it — same container, any day | `just attach proj-alpha` (or `-dsh` / `-chamber` / `-pi`) |
 | One-off task in a closed project | `just shell proj-alpha` (refused while that flavor is up) |
+| Restore workspace from auto APFS snapshot | `just rollback proj-alpha [timestamp]` (snapshots taken automatically before `up`/`shell`) |
 | Print a sandbox's log (web UI password/token) | `just logs proj-alpha-dsh` / `just logs proj-alpha-chamber` (add `-f` to follow live) |
 | Reach a sandbox port on the Mac | opt-in window (`SANDBOX_PORTS=1` in `.sandbox.env`) or `just expose proj-alpha 3000` |
 | See what's listening / release ports | `just expose proj-alpha` / `just unexpose proj-alpha` / `just unexpose --all` |
@@ -185,6 +190,8 @@ agent-less in all cases.
 | Reset one flavor | `just clean <name>[-dsh|-chamber|-pi|-clean]` (keep data) / `just purge <name>[-dsh|-chamber|-pi|-clean]` (wipe) |
 | Rebuild the VM | `just vm-rebuild` |
 | Custom or second VM name | append it: `just up proj-alpha my-box` — or set `VM_NAME` once in `.just.env` |
+
+*(Once `box` is installed per [HOST-SETUP.md](docs/HOST-SETUP.md), substitute `box` for `just` in any command above from any directory.)*
 
 The default working mode for real projects: `just up` once — the
 sandbox is a dev machine that stays powered on — `tmux` inside so the
@@ -261,12 +268,12 @@ scripts/seed-secrets.sh  stream gateway keys from the Mac into VM RAM tmpfs
 scripts/gateway-tokens.sh        collect per-project phantom tokens on the Mac
 scripts/gateway-apply-tokens.sh  render /run/ai-gateway/tokens.caddy & reload Caddy gracefully
 scripts/go-keepalive.sh  the OpenCode Go keepalive curl (run by `just activate`)
-docs/                    ARCHITECTURE / BOOTSTRAP / COMMANDS / HOST-SETUP / UPDATES / SECURITY / RUNBOOK / AGENT-CONFIG / FAQ / ARCHIVE / OPENAI-PLUS
+docs/                    ARCHITECTURE / BOOTSTRAP / COMMANDS / HOST-SETUP / ROADMAP / UPDATES / SECURITY / RUNBOOK / AGENT-CONFIG / FAQ / ARCHIVE / OPENAI-PLUS
 ```
 
 Docs: [ARCHITECTURE](docs/ARCHITECTURE.md) · [BOOTSTRAP](docs/BOOTSTRAP.md)
 · [COMMANDS](docs/COMMANDS.md) · [HOST-SETUP](docs/HOST-SETUP.md) ·
-[UPDATES](docs/UPDATES.md) · [SECURITY](docs/SECURITY.md) ·
-[RUNBOOK](docs/RUNBOOK.md) · [AGENT-CONFIG](docs/AGENT-CONFIG.md) ·
-[FAQ](docs/FAQ.md) · [ARCHIVE](docs/ARCHIVE.md) ·
-[OPENAI-PLUS](docs/OPENAI-PLUS.md)
+[ROADMAP](docs/ROADMAP.md) · [UPDATES](docs/UPDATES.md) ·
+[SECURITY](docs/SECURITY.md) · [RUNBOOK](docs/RUNBOOK.md) ·
+[AGENT-CONFIG](docs/AGENT-CONFIG.md) · [FAQ](docs/FAQ.md) ·
+[ARCHIVE](docs/ARCHIVE.md) · [OPENAI-PLUS](docs/OPENAI-PLUS.md)

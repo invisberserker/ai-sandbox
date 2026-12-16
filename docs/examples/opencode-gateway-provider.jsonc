@@ -12,15 +12,34 @@
 //      ~/.ai-secrets/ai-gateway.env
 //      REAL_FOO_API_KEY=...
 //
-// 2. Uncomment the /foo block in gateway/Caddyfile and set:
-//      handle_path /foo/* {
-//          reverse_proxy https://api.foo.com {
-//              header_up Host api.foo.com
-//              header_up Authorization "Bearer {env.REAL_FOO_API_KEY}"
+// 2. Uncomment the /foo block in gateway/Caddyfile (keeps L7 allowlist,
+//    phantom token check, and audit log_append fields):
+//      handle /foo/* {
+//          route {
+//              log_append provider "foo"
+//              @foo_denied not {
+//                  method GET POST
+//                  path /foo/v1/*
+//              }
+//              handle @foo_denied {
+//                  log_append project "denied"
+//                  respond "ai-gateway: path not allowed\n" 403
+//              }
+//              vars ai_project ""
+//              @foo_auth expression `{ai_ds_auth} != ""`
+//              vars @foo_auth ai_project {ai_ds_auth}
+//              log_append project {vars.ai_project}
+//              @foo_unauth expression `{vars.ai_project} == ""`
+//              respond @foo_unauth "ai-gateway: missing or invalid project token\n" 401
+//              uri strip_prefix /foo
+//              reverse_proxy https://api.foo.com {
+//                  header_up Host api.foo.com
+//                  header_up Authorization "Bearer {env.REAL_FOO_API_KEY}"
+//              }
 //          }
 //      }
 //    Apply: just seed-secrets && just gateway-reload
-//    (copies the Caddyfile to the VM, validates it, restarts the gateway)
+//    (copies the Caddyfile to the VM, validates it, gracefully reloads the gateway)
 //
 // 3. Copy the provider block below into your OpenCode config
 //    (~/.config/opencode/opencode.json or a project opencode.json).
@@ -30,8 +49,9 @@
 //    Keep the native path after the route; the gateway forwards it
 //    unchanged.
 //
-// 4. Put the dummy key in the FOO_API_KEY env var (that project's .ai.env,
-//    or compose) — v2 reads credentials from env, not from the config file.
+// 4. Put the dummy key in the FOO_API_KEY env var
+//    (~/.config/ai-sandbox-projects/<project>/.ai.env, or compose) — v2 reads
+//    credentials from env, not from the config file.
 //
 // 5. The gateway is protocol-blind. For an Anthropic-style provider, use
 //    the matching @opencode/ai provider package and add x-api-key to the

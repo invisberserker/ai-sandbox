@@ -72,7 +72,11 @@ When your shell is inside `~/ai-projects/*`, `git` automatically inspects
 running, and passes `-c core.hooksPath=/dev/null -c core.fsmonitor=false
 -c core.sshCommand=ssh` on the command line. Agents inside the sandbox
 still keep full normal `git` access (including `git config --local
-user.name` and `git push -u`).
+user.name` and `git push -u`). Benign IDE/CLI metadata keys
+(`branch.*.vscode-merge-base`, `branch.*.github-pr-*`,
+`remote.*.gh-resolved`) are allowed by default, and you can extend the
+allowlist via `AI_GIT_GUARD_ALLOW` in `~/.zshrc` if another safe IDE
+key appears.
 
 ## 4. Global `~/.gitconfig` `includeIf` (for macOS GUI Git clients / IDEs)
 

@@ -14,7 +14,7 @@ containment + credential isolation, not intrusion detection.
 | 0 | Scoped virtiofs mounts: the VM sees only `~/ai-projects` (writable) and `~/.config/ai-sandbox-projects` (read-only) | Any access to `~/.ssh`, `~/.aws`, `~/.ai-secrets`, browser profiles, the rest of the Mac filesystem; agents in `/workspace` tampering with `.sandbox.env`/`.ai.env` (resource caps, ports, startup env) | Damage *within* ~/ai-projects — commit often |
 | 1 | sysbox user namespace: sandbox root = unprivileged UID on the VM; no `privileged:true` anywhere | VM takeover from a sandbox; one sandbox touching another's processes/sockets | Resource abuse (handled by wall 3) |
 | 2 | Private inner dockerd per sandbox | `docker system prune` etc. hitting other projects; sibling-container port collisions | Anything happening *inside* its own docker |
-| 3 | Per-sandbox cgroup ceilings (`cpus`, `mem_limit`, `pids_limit`) | One agent starving the shared VM pool; fork bombs | Slow, legal-but-heavy builds |
+| 3 | Per-sandbox cgroup ceilings (`cpus`, `mem_limit`, `pids_limit`) + `ulimits.core=0` | One agent starving the shared VM pool; fork bombs; core dumps leaking in-memory tokens/session data | Slow, legal-but-heavy builds |
 
 Resource ceilings default to 4 CPU / 8 GB / 2048 PIDs per sandbox — tune
 per project in its `.sandbox.env`, remembering they all share the VM's
@@ -290,6 +290,12 @@ work than it protects. Ask before giving an agent the keys to exfiltrate
 
 ## Known residual risks (accepted)
 
+- **`.git` tampering inside `/workspace`**: mitigated on macOS by the
+  `host/ai-git-guard.zsh` wrapper and `[includeIf]` config in
+  [HOST-SETUP.md](HOST-SETUP.md).
+- **Never sandbox `ai-sandbox` itself**: `box up ai-sandbox` / `just up
+  ai-sandbox` would let an agent edit `Justfile` and `scripts/`, which
+  run directly on your Mac.
 - **virtiofs is writable both ways**: a sandbox trashing `/workspace`
   trashes the Mac copy. Mitigate with git and the automatic APFS
   copy-on-write snapshots (`~/.ai-snapshots/<project>/`, taken before
@@ -325,9 +331,10 @@ Inside any sandbox:
 cat /proc/self/uid_map    # "0 165536 65536" → root inside ≠ root on VM
 docker ps                 # empty → private daemon, no siblings
 ls /                      # no /mnt/projects → no VM-level view of the host tree
-env | grep -i key         # dummies only (unless you opted into direct BYOK)
+env | grep -i key         # per-project phantom tokens only (unless you opted into direct BYOK)
 ```
 
 From the Mac: `just verify` asserts all of the above programmatically,
-plus gateway route reachability (`/opencode-go`, `/deepseek`) and
-`caddy validate`.
+plus gateway route reachability (`/opencode-go`, `/deepseek`), bogus-token
+`401` rejection, L7 `403` path blocks, no `127.0.0.1:4000` bind,
+scrubbed audit logging, and `caddy validate`.
