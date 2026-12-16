@@ -29,7 +29,7 @@ git() {
     gdir="$(command git -c core.fsmonitor=false -c core.hooksPath=/dev/null rev-parse --git-common-dir 2>/dev/null || true)"
     if [[ -n "$gdir" ]]; then
         setopt localoptions nocasematch
-        local allow_re='^(core\.(repositoryformatversion|filemode|bare|logallrefupdates|ignorecase|precomposeunicode|symlinks|autocrlf|eol|safecrlf)|remote\..+\.(url|pushurl|fetch|push|tagopt|prune|mirror)|branch\..+\.(remote|merge|pushremote|rebase|description)|user\.(name|email)|init\.defaultbranch|pull\.(rebase|ff)|push\.(default|autosetupremote)|fetch\.prune|extensions\.(objectformat|worktreeconfig)|submodule\..+\.(url|active|branch))$'
+        local allow_re='^(core\.(repositoryformatversion|filemode|bare|logallrefupdates|ignorecase|precomposeunicode|symlinks|autocrlf|eol|safecrlf)|remote\..+\.(url|pushurl|fetch|push|tagopt|prune|mirror|gh-resolved)|branch\..+\.(remote|merge|pushremote|rebase|description|vscode-merge-base|github-pr-[a-z0-9-]+)|user\.(name|email)|init\.defaultbranch|pull\.(rebase|ff)|push\.(default|autosetupremote)|fetch\.prune|extensions\.(objectformat|worktreeconfig)|submodule\..+\.(url|active|branch))$'
 
         local cfg f k
         local -a bad=()
@@ -61,6 +61,7 @@ git() {
                 print -u2 "  - $key (in $file)"
                 print -u2 "    remove with: command git config --file ${(q)file} --unset ${(q)key}"
             done
+            print -u2 "  (if a key is benign IDE metadata, you can also allow it via AI_GIT_GUARD_ALLOW in ~/.zshrc)"
             return 1
         fi
     fi
