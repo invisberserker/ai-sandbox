@@ -69,11 +69,15 @@ services:
     environment:
       - TERM=xterm-256color
       # ---------------------------------------------------------------
-      # DUMMY credentials: format-valid so CLI startup validation passes,
-      # worthless if exfiltrated. The gateway (gateway/Caddyfile) swaps
-      # them for real keys in transit. Real keys NEVER enter a sandbox —
-      # if a CLI asks you to paste a real key inside a sandbox, that CLI
-      # is misconfigured (check its gateway wiring, docs/AGENT-CONFIG.md).
+      # PER-PROJECT PHANTOM credentials: format-valid so CLI startup
+      # validation passes, scoped per project, worthless off-VM. `just new`
+      # generates unique tokens in ~/.config/ai-sandbox-projects/<p>/.sandbox.env
+      # and syncs them into the gateway (/run/ai-gateway/tokens.caddy). The
+      # gateway (gateway/Caddyfile) validates the phantom token, enforces
+      # inference-only L7 paths, and swaps in the real key in transit. Real
+      # keys NEVER enter a sandbox — if a CLI asks you to paste a real key
+      # inside a sandbox, that CLI is misconfigured (check its gateway
+      # wiring, docs/AGENT-CONFIG.md).
       #
       # PRIMARY ROUTES:
       #   opencode flavor → OpenCode Go via /opencode-go
@@ -91,27 +95,21 @@ services:
       #                     pi-ai catalog URLs in its bundle)
       # Ad-hoc OpenAI-compatible tools use the two OPENAI_* vars below; a
       # project can retarget them to another gateway route via its .ai.env
-      # (template: sandbox/ai.env.example) — dummy stays, route changes.
-      # NOTE: these dummies also AUTO-ACTIVATE the catalog `openai` and
-      # `opencode` (OpenCode Zen) providers inside the OpenCode engine. The
-      # baked opencode.json disables both ("disabled_providers") so the TUI
-      # and chamber flavors show only real gateway routes; re-enabling
+      # (template: sandbox/ai.env.example) — phantom token stays, route changes.
+      # NOTE: these phantom tokens also AUTO-ACTIVATE the catalog `openai`
+      # and `opencode` (OpenCode Zen) providers inside the OpenCode engine.
+      # The baked opencode.json disables both ("disabled_providers") so the
+      # TUI and chamber flavors show only real gateway routes; re-enabling
       # OpenAI with a real key is documented in docs/AGENT-CONFIG.md ->
       # "Phantom catalog providers".
       # ---------------------------------------------------------------
-      # OpenCode Go key — ONE canonical name, matching the upstream/pi-ai
-      # convention, shared by all agent flavors: OpenCode v2 reads it via the
-      # provider's standard env vars (the baked v2 config holds no key
-      # material), and the dsh web profile's catalog route names it through
-      # apiKeyEnv. The gateway swaps the dummy for the real key.
-      - OPENCODE_API_KEY=oc_sk_sandbox_dummy
-      # DeepSeek official key. Baked consumers, all gateway-routed: the dsh
-      # web profile (via apiKeyEnv), the opencode flavor's catalog
-      # `deepseek` provider (its endpoint override points it at /deepseek),
-      # and the chamber flavor through the same baked config. Ad-hoc
-      # OpenAI-compatible tools can use the OPENAI_* aliases below.
-      - DEEPSEEK_API_KEY=sk-deepseek-sandbox-dummy
-      - OPENAI_API_KEY=sk-deepseek-sandbox-dummy
+      # OpenCode Go phantom token — ONE canonical name, matching the
+      # upstream/pi-ai convention, shared by all agent flavors.
+      - OPENCODE_API_KEY=${SANDBOX_OPENCODE_TOKEN:-oc_sk_missing_project_token}
+      # DeepSeek official phantom token. Ad-hoc OpenAI-compatible tools
+      # share it via OPENAI_API_KEY below.
+      - DEEPSEEK_API_KEY=${SANDBOX_DEEPSEEK_TOKEN:-sk-missing-project-token}
+      - OPENAI_API_KEY=${SANDBOX_DEEPSEEK_TOKEN:-sk-missing-project-token}
       - OPENAI_BASE_URL=http://host.docker.internal:4000/deepseek/v1
       # ---------------------------------------------------------------
       # Telemetry OFF by posture, not by knob: every agent flavor's usage

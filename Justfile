@@ -61,6 +61,15 @@ running_containers vm project:
     limactl shell "$vm" -- bash -lc \
       'docker ps --filter "label=com.docker.compose.project=$1" --filter status=running --format "{{"{{"}}.Names{{"}}"}}"' _ "$p" 2>/dev/null || true
 
+# internal: sync per-project phantom tokens to the VM's gateway (/run/ai-gateway/tokens.caddy).
+[private]
+_gateway_sync vm:
+    #!/bin/bash
+    set -euo pipefail
+    vm="{{vm}}"
+    [[ "$vm" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "invalid VM name '$vm'" >&2; exit 1; }
+    bash "{{repo_dir}}/scripts/gateway-tokens.sh" "$vm"
+
 # internal: remove this project-flavor's expose relays (label-scoped).
 # Called by clean/purge BEFORE `compose down` so the network removal
 # never trips over a relay attached to it.
@@ -239,8 +248,10 @@ vm-up name=vm_name:
     # the ssh master and verify like a fresh session sees it.
     limactl shell --reconnect "$vm" -- bash -lc 'id -nG | grep -qw docker && echo "confirmed: new sessions see the docker group"' \
       || { echo "the group is set but a fresh session does not see it — try: limactl shell --reconnect $vm" >&2; exit 1; }
-    # Seed real API keys into RAM tmpfs (/run/ai-gateway/secrets.env) on every boot.
+    # Seed real API keys into RAM tmpfs (/run/ai-gateway/secrets.env) and sync
+    # per-project phantom tokens on every boot.
     just -f {{justfile()}} seed-secrets "$vm"
+    just -f {{justfile()}} _gateway_sync "$vm"
     if [ "$vm" = "{{vm_name}}" ]; then
         echo "VM '$vm' up. Next: just build && just verify"
     else
@@ -641,6 +652,26 @@ new name:
     fi
     chmod 600 "$cfg/.sandbox.env"
     [ -f "$cfg/.ai.env" ] && chmod 600 "$cfg/.ai.env"
+    # Ensure per-project phantom tokens + route toggles exist (append only missing keys).
+    added_tok_hdr=0
+    ensure_kv() {
+        local key="$1" val="$2"
+        if ! grep -q "^${key}=" "$cfg/.sandbox.env"; then
+            if [ "$added_tok_hdr" = 0 ]; then
+                printf '\n# Per-project gateway phantom tokens & route access (auto-synced to VM gateway)\n' >> "$cfg/.sandbox.env"
+                added_tok_hdr=1
+            fi
+            printf '%s=%s\n' "$key" "$val" >> "$cfg/.sandbox.env"
+        fi
+    }
+    ensure_kv SANDBOX_OPENCODE_TOKEN "oc_sk_$(openssl rand -hex 16)"
+    ensure_kv SANDBOX_DEEPSEEK_TOKEN "sk-$(openssl rand -hex 16)"
+    ensure_kv ALLOW_OPENCODE_GO 1
+    ensure_kv ALLOW_DEEPSEEK 1
+    # Sync tokens quietly if the default VM is already running.
+    if [ "$(limactl list "{{vm_name}}" --format '{{"{{"}}.Status{{"}}"}}' 2>/dev/null || true)" = "Running" ]; then
+        just -f {{justfile()}} _gateway_sync "{{vm_name}}"
+    fi
     echo "enter with:   just up $p          (OpenCode TUI; then: just attach $p)"
     echo "web UI:       just up $p-dsh      (DeepSeek Harness; URL printed after start)"
     echo "web UI:       just up $p-chamber  (OpenChamber, OpenCode engine; URL + password after start)"
@@ -669,6 +700,7 @@ shell name vm=vm_name:
         fi
         exit 1
     fi
+    just -f {{justfile()}} _gateway_sync "$vm"
     just -f {{justfile()}} compose "$vm" "$p" run --rm agent
 
 # The -dsh suffix starts the DeepSeek Harness flavor and -chamber the
@@ -698,6 +730,7 @@ up name vm=vm_name:
         echo "remove it before starting the up sandbox: limactl shell $vm -- docker rm -f <name>" >&2
         exit 1
     fi
+    just -f {{justfile()}} _gateway_sync "$vm"
     just -f {{justfile()}} compose "$vm" "$p" up -d
     case "$p" in
       *-dsh)
@@ -837,6 +870,7 @@ activate vm=vm_name:
     #    behind, and the fixed name self-heals any residue it finds.
     just -f {{justfile()}} compose "$vm" "$name" down -v || true
     rm -rf "$d" "{{cfg_root}}/$name"
+    just -f {{justfile()}} _gateway_sync "$vm"
     [ "$rc" -eq 0 ] || { echo "activation failed (hints above); burner '$name' swept anyway" >&2; exit "$rc"; }
     echo "opencode go window activated on '$vm' — burner '$name' swept."
 
@@ -1052,7 +1086,7 @@ seed-secrets name=vm_name:
     fi
     limactl shell "$vm" -- sudo bash "{{repo_in_vm}}/scripts/seed-secrets.sh" < "$SRC"
 
-# gateway-reload [NAME] — copy Caddyfile to VM, validate, restart gateway.
+# gateway-reload [NAME] — copy Caddyfile to VM, validate, gracefully reload gateway & sync tokens.
 [group('secrets')]
 gateway-reload name=vm_name:
     #!/bin/bash
@@ -1065,10 +1099,16 @@ gateway-reload name=vm_name:
     # recently-edited host file; a reload must install exactly what is
     # on the Mac's disk.
     limactl copy "{{repo_dir}}/gateway/Caddyfile" "$vm:/tmp/ai-gateway-Caddyfile"
+    limactl copy "{{repo_dir}}/gateway/tokens.placeholder.caddy" "$vm:/tmp/ai-gateway-tokens.placeholder.caddy"
     limactl shell "$vm" -- sudo bash -lc '
       set -euo pipefail
+      install -d -m 0750 /etc/ai-gateway
+      install -d -m 0700 /run/ai-gateway
       install -m 0644 /tmp/ai-gateway-Caddyfile /etc/ai-gateway/Caddyfile
-      rm -f /tmp/ai-gateway-Caddyfile
+      install -m 0600 /tmp/ai-gateway-tokens.placeholder.caddy /etc/ai-gateway/tokens.placeholder.caddy
+      rm -f /tmp/ai-gateway-Caddyfile /tmp/ai-gateway-tokens.placeholder.caddy
+      [ -f /run/ai-gateway/tokens.caddy ] || install -m 0600 /etc/ai-gateway/tokens.placeholder.caddy /run/ai-gateway/tokens.caddy
+      [ -f /run/ai-gateway/secrets.env ] || install -m 0600 /dev/null /run/ai-gateway/secrets.env
       # Refresh docker0'"'"'s address for the {$DOCKER_GATEWAY} bind in case
       # the daemon re-allocated the bridge subnet since provisioning.
       gw="$(ip -4 addr show dev docker0 | grep -o "inet [0-9.]*" | head -1 | cut -d " " -f2)"
@@ -1076,8 +1116,16 @@ gateway-reload name=vm_name:
       printf "DOCKER_GATEWAY=%s\n" "$gw" > /etc/ai-gateway/bridge.env
       set -a; . /etc/ai-gateway/bridge.env; set +a
       /usr/local/bin/caddy validate --config /etc/ai-gateway/Caddyfile --adapter caddyfile
-      systemctl restart ai-gateway
+      if systemctl is-active --quiet ai-gateway; then
+        if ! /usr/local/bin/caddy reload --address unix//var/lib/caddy/admin.sock --config /etc/ai-gateway/Caddyfile --adapter caddyfile >/dev/null 2>&1; then
+          echo "[gateway-reload] WARNING: graceful reload via admin socket failed; falling back to systemctl restart" >&2
+          systemctl restart ai-gateway
+        fi
+      else
+        systemctl restart ai-gateway
+      fi
     '
+    just -f {{justfile()}} _gateway_sync "$vm"
 
 # ─── last resort ──────────────────────────────────────────────────────────────
 

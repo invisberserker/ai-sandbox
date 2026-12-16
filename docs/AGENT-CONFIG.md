@@ -111,7 +111,7 @@ The catalog provider keeps its package, its model list (current ids
 `deepseek-flash`, `deepseek-v4-pro`, ...) and its `DEEPSEEK_API_KEY`
 connection — compose sets that variable to the dummy in every flavor.
 Picking a DeepSeek model in `/models` then works: the TUI sends
-`Bearer sk-deepseek-sandbox-dummy` to `/deepseek/v1/chat/completions`,
+`Bearer <project-phantom-token>` to `/deepseek/v1/chat/completions`,
 and the gateway swaps in `REAL_DEEPSEEK_API_KEY` in transit.
 
 Without the override, the catalog provider sends the dummy straight to
@@ -646,7 +646,7 @@ For an ad-hoc OpenAI-compatible tool:
 
 ```bash
 export OPENAI_BASE_URL=http://host.docker.internal:4000/deepseek/v1
-export OPENAI_API_KEY=sk-deepseek-sandbox-dummy
+export OPENAI_API_KEY="$DEEPSEEK_API_KEY"
 ```
 
 For OpenCode Go from an ad-hoc install, point the provider at

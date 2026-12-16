@@ -98,7 +98,7 @@ pinned by `compose.pi.yaml` — leave it alone (see
 | Command | What it does |
 | --- | --- |
 | `just seed-secrets [vm]` | Stream `~/.ai-secrets/ai-gateway.env` into VM RAM (`/run/ai-gateway/secrets.env`, root-only tmpfs) and restart the gateway. Also runs automatically on `just vm-up`. Run after editing **keys**. |
-| `just gateway-reload [vm]` | Copy the repo's `gateway/Caddyfile` to the VM, `caddy validate` it, restart the gateway. Run after editing **routes**. |
+| `just gateway-reload [vm]` | Copy the repo's `gateway/Caddyfile` + placeholder to the VM, `caddy validate`, gracefully reload the gateway, and sync project phantom tokens. Run after editing **routes**. |
 
 Keys vs routes: `seed-secrets` moves key *values*; `gateway-reload`
 moves route *config*. Editing either file on the Mac does nothing on

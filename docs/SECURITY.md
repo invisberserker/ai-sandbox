@@ -40,18 +40,36 @@ OpenCode TUI / DSH web (sandbox)              VM root namespace
 
 | Flavor | What the sandbox holds | Gateway route | Upstream |
 | --- | --- | --- | --- |
-| opencode | `OPENCODE_API_KEY=oc_sk_sandbox_dummy`, `DEEPSEEK_API_KEY=sk-deepseek-sandbox-dummy`; baked `opencode.json` endpoint-overrides the catalog `opencode-go` provider to `/opencode-go/inference/go/v1` and the catalog `deepseek` provider to `/deepseek/v1` | `/opencode-go`, `/deepseek` | OpenCode Console (`https://opencode.ai/inference/go/v1`); DeepSeek official (`https://api.deepseek.com`) |
-| deepseek | `DEEPSEEK_API_KEY=sk-deepseek-sandbox-dummy`, `OPENCODE_API_KEY=oc_sk_sandbox_dummy`; baked DSH profile routes the DeepSeek custom provider at `/deepseek/v1` and the catalog `opencode-go` provider at `/opencode-go/...` (pi-ai base URLs rewritten at image build) | `/deepseek`, `/opencode-go` | `https://api.deepseek.com`; OpenCode Console (`https://opencode.ai/inference/go/v1`) |
-| chamber | same dummies and baked `opencode.json` endpoint overrides as opencode (its bundled OpenCode engine reads that config) | `/deepseek`, `/opencode-go` | `https://api.deepseek.com`; OpenCode Console (`https://opencode.ai/inference/go/v1`) |
-| pi | `DEEPSEEK_API_KEY=sk-deepseek-sandbox-dummy`, `OPENCODE_API_KEY=oc_sk_sandbox_dummy`; baked `models.json` overrides the catalog `deepseek` provider onto `/deepseek/v1`, and the image build rewrites the bundled pi-ai `opencode-go` catalog URLs onto `/opencode-go/...` | `/deepseek`, `/opencode-go` | `https://api.deepseek.com`; OpenCode Console (`https://opencode.ai/inference/go/…` per family) |
-| whiteboard (`-clean`) / ad-hoc | `OPENAI_API_KEY=sk-deepseek-sandbox-dummy` | `/deepseek` | DeepSeek official |
+| opencode | Per-project phantom `OPENCODE_API_KEY` (`oc_sk_<hex>`) & `DEEPSEEK_API_KEY` (`sk-<hex>`); baked `opencode.json` endpoint-overrides the catalog `opencode-go` provider to `/opencode-go/inference/go/v1` and the catalog `deepseek` provider to `/deepseek/v1` | `/opencode-go`, `/deepseek` | OpenCode Console (`https://opencode.ai/inference/go/v1`); DeepSeek official (`https://api.deepseek.com`) |
+| deepseek | Per-project phantom `DEEPSEEK_API_KEY` & `OPENCODE_API_KEY`; baked DSH profile routes the DeepSeek custom provider at `/deepseek/v1` and the catalog `opencode-go` provider at `/opencode-go/...` (pi-ai base URLs rewritten at image build) | `/deepseek`, `/opencode-go` | `https://api.deepseek.com`; OpenCode Console (`https://opencode.ai/inference/go/v1`) |
+| chamber | same phantom tokens and baked `opencode.json` endpoint overrides as opencode (its bundled OpenCode engine reads that config) | `/deepseek`, `/opencode-go` | `https://api.deepseek.com`; OpenCode Console (`https://opencode.ai/inference/go/v1`) |
+| pi | Per-project phantom `DEEPSEEK_API_KEY` & `OPENCODE_API_KEY`; baked `models.json` overrides the catalog `deepseek` provider onto `/deepseek/v1`, and the image build rewrites the bundled pi-ai `opencode-go` catalog URLs onto `/opencode-go/...` | `/deepseek`, `/opencode-go` | `https://api.deepseek.com`; OpenCode Console (`https://opencode.ai/inference/go/…` per family) |
+| whiteboard (`-clean`) / ad-hoc | Per-project phantom `OPENAI_API_KEY` (mirrors `DEEPSEEK_API_KEY`) | `/deepseek` | DeepSeek official |
 
 Properties (for gateway-routed providers):
 
 - `env`, `/proc/self/environ`, memory dumps, config files — all yield
-  dummies. Real keys transit only the VM's root namespace.
-- The gateway **default-denies** (403) anything not on a provider route —
-  a misconfigured CLI fails loudly instead of quietly bypassing.
+  per-project phantom tokens. Real keys transit only the VM's root
+  namespace.
+- **L7 method + path allowlists**: `/opencode-go/*` forwards only
+  `GET`/`POST` under `/opencode-go/inference/go/*`; `/deepseek/*` forwards
+  only `GET`/`POST` under `/v1/*`, `/beta/*`, `/anthropic/*` (account/billing
+  endpoints like `/user/balance` return `403`).
+- **Per-project phantom tokens + route toggles**: `just new` generates
+  project-scoped `SANDBOX_OPENCODE_TOKEN` and `SANDBOX_DEEPSEEK_TOKEN`
+  values in `~/.config/ai-sandbox-projects/<project>/.sandbox.env` and
+  auto-syncs them to `/run/ai-gateway/tokens.caddy` (gracefully reloaded
+  via Caddy's admin Unix socket). Requests with a missing or unknown
+  token fail with `401 ai-gateway: ...`. Set `ALLOW_OPENCODE_GO=0` or
+  `ALLOW_DEEPSEEK=0` in `.sandbox.env` to revoke a route per project.
+- **Docker-bridge-only binding**: Caddy binds only `{$DOCKER_GATEWAY}`
+  (never `127.0.0.1`), so Lima never exposes `:4000` on macOS localhost.
+- **Structured audit log**: `/var/log/ai-gateway/access.log` records
+  JSON lines with `project`, `provider`, `method`, `uri`, `status`,
+  `duration`, and `size`, with `Authorization`, `X-Api-Key`,
+  `X-Goog-Api-Key`, and `Cookie` headers scrubbed before writing.
+- The gateway **default-denies** (`403`) anything not on a provider route
+  — a misconfigured CLI fails loudly instead of quietly bypassing.
 - Real keys exist on disk ONLY on the Mac at
   `~/.ai-secrets/ai-gateway.env` (`0600`, outside any repo and never
   mounted into the VM). `just vm-up` and `just seed-secrets` stream them
@@ -62,10 +80,6 @@ Properties (for gateway-routed providers):
   not in Caddy. One route covers Chat Completions, Responses, Anthropic
   Messages and Gemini; there is no per-model gateway surface to keep in
   sync.
-- The gateway is a **capability**, not just a secret store: any sandbox can
-  use a routed provider through it. Provider-side usage limits and the
-  routes you enable are the control surface. Per-project gateway tokens
-  are a possible hardening step, not implemented.
 
 ### Third-party providers in the OpenCode flavor
 
@@ -278,12 +292,14 @@ work than it protects. Ask before giving an agent the keys to exfiltrate
 - **VM kernel escape from a user-ns sandbox**: requires a kernel 0day;
   the pinned kernel raises patch latency slightly (your call, documented
   in UPDATES.md).
-- **The gateway VM process** holds real keys in env; a VM-root compromise
-  reads them. Moving the gateway to the Mac removes the VM copy if that
-  matters to you.
-- **OpenCode Go / DeepSeek usage is shared** across every sandbox that can
-  reach the gateway. A compromised sandbox can spend your allowance; it
-  cannot read the key.
+- **The gateway VM process** holds real keys in env/RAM; a VM-root
+  compromise reads them. Moving the gateway to the Mac removes the VM
+  copy if that matters to you.
+- **Allowance is shared per enabled project**: any project with
+  `ALLOW_OPENCODE_GO=1` / `ALLOW_DEEPSEEK=1` can spend your allowance (it
+  cannot read the real key); disable a route per project in its
+  `.sandbox.env` (`ALLOW_*=0`), and audit per-project traffic in
+  `/var/log/ai-gateway/access.log`.
 - **Direct BYOK** keys used inside the OpenCode flavor are real
   credentials in the sandbox by design. Gateway-isolate a provider if
   that is not acceptable.
