@@ -113,6 +113,10 @@ and the matching OpenCode provider config are in
 
 ## Quickstart (on the Mac)
 
+See [HOST-SETUP.md](docs/HOST-SETUP.md) to install the `box` CLI shim
+(`~/.dev/box`), zsh completion, and the Mac-side `.git` guard so you can
+run `box ls`, `box up`, etc. from any directory.
+
 ```bash
 brew install lima just
 cp -R <this-repo> ~/ai-projects/ai-sandbox
@@ -235,6 +239,9 @@ look similar — is documented in the command reference:
 
 ```
 vm/ai-box.yaml           the Lima VM manifest (VM pins: sysbox, caddy, registry)
+bin/box                  `box` CLI shim template (install to ~/.dev/box — docs/HOST-SETUP.md)
+completions/_box         zsh tab completion for `box`
+host/                    Mac-side .git guard (`ai-git-guard.zsh`) + gitconfig includeIf template
 images/Dockerfile        layered flavors: base→node-core→toolchains→{whiteboard,opencode,deepseek,chamber,pi}
 images/docker-bake.hcl   every image pin, one file
 images/rootfs/           baked OpenCode config (opencode+chamber), DSH web profile, pi agent config, web-UI launchers
@@ -246,16 +253,20 @@ sandbox/compose.chamber.yaml  chamber override: OpenChamber UI port (state rides
 sandbox/compose.chamber.ports.yaml  opt-in chamber dev window (same switch)
 sandbox/compose.pi.yaml      pi override: pi-home volume + PI_OFFLINE pin (no port — TUI)
 sandbox/*.env.example        templates: .sandbox.env (knobs), .ai.env (container env)
-gateway/Caddyfile        protocol-blind credential gateway (OpenCode Go + DeepSeek)
+gateway/Caddyfile        protocol-blind credential gateway + L7 fence (OpenCode Go + DeepSeek)
+gateway/tokens.placeholder.caddy  empty placeholder token maps before sync
 scripts/bump.sh          refresh version pins from upstream (four agent CLIs)
 scripts/verify.sh        smoke tests: VM, images, sandbox semantics, five-flavor concurrency
-scripts/seed-secrets.sh  install gateway keys from the Mac
+scripts/seed-secrets.sh  stream gateway keys from the Mac into VM RAM tmpfs
+scripts/gateway-tokens.sh        collect per-project phantom tokens on the Mac
+scripts/gateway-apply-tokens.sh  render /run/ai-gateway/tokens.caddy & reload Caddy gracefully
 scripts/go-keepalive.sh  the OpenCode Go keepalive curl (run by `just activate`)
-docs/                    ARCHITECTURE / BOOTSTRAP / COMMANDS / UPDATES / SECURITY / RUNBOOK / AGENT-CONFIG / FAQ / ARCHIVE / OPENAI-PLUS
+docs/                    ARCHITECTURE / BOOTSTRAP / COMMANDS / HOST-SETUP / UPDATES / SECURITY / RUNBOOK / AGENT-CONFIG / FAQ / ARCHIVE / OPENAI-PLUS
 ```
 
 Docs: [ARCHITECTURE](docs/ARCHITECTURE.md) · [BOOTSTRAP](docs/BOOTSTRAP.md)
-· [COMMANDS](docs/COMMANDS.md) · [UPDATES](docs/UPDATES.md) ·
-[SECURITY](docs/SECURITY.md) · [RUNBOOK](docs/RUNBOOK.md) ·
-[AGENT-CONFIG](docs/AGENT-CONFIG.md) · [FAQ](docs/FAQ.md) ·
-[ARCHIVE](docs/ARCHIVE.md) · [OPENAI-PLUS](docs/OPENAI-PLUS.md)
+· [COMMANDS](docs/COMMANDS.md) · [HOST-SETUP](docs/HOST-SETUP.md) ·
+[UPDATES](docs/UPDATES.md) · [SECURITY](docs/SECURITY.md) ·
+[RUNBOOK](docs/RUNBOOK.md) · [AGENT-CONFIG](docs/AGENT-CONFIG.md) ·
+[FAQ](docs/FAQ.md) · [ARCHIVE](docs/ARCHIVE.md) ·
+[OPENAI-PLUS](docs/OPENAI-PLUS.md)

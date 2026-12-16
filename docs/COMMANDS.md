@@ -4,7 +4,9 @@
 this page is the manual — arguments, defaults, prompts, and which verb
 to pick when two look similar. Every command runs **on the Mac**; each
 wraps the two-hop path (limactl → docker inside the VM) so you never
-type the incantation. `brew install just` if you haven't.
+type the incantation. `brew install just` if you haven't. To run `box`
+instead of `cd ~/ai-projects/ai-sandbox && just` from any directory,
+install `bin/box` to `~/.dev/box` (see [HOST-SETUP.md](HOST-SETUP.md)).
 
 Every command that touches the VM takes its name as the trailing
 argument — `just vm-up my-box`, `just build my-box`, `just shell

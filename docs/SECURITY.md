@@ -193,11 +193,14 @@ token sidecar) are written up in [OPENAI-PLUS.md](OPENAI-PLUS.md).
 
 ## Git auth
 
-Default posture: **sandboxes commit, you push from the Mac.** For
-projects you offload completely — a written AGENTS.md/SPEC.md
-constrains the agent, and you accept pushes without per-diff review —
-opt into **agent-managed git** with a dedicated key that exists only
-for the sandbox:
+Default posture: **sandboxes commit, you push from the Mac.** Because
+`/workspace/.git` is writable inside sandboxes, install the Mac-side
+`git` guard and `[includeIf]` config from [HOST-SETUP.md](HOST-SETUP.md)
+so a compromised agent cannot execute hooks or `.git/config` commands on
+your Mac when you inspect or push a repo. For projects you offload
+completely — a written AGENTS.md/SPEC.md constrains the agent, and you
+accept pushes without per-diff review — opt into **agent-managed git**
+with a dedicated key that exists only for the sandbox:
 
 1. Generate a dedicated key on the Mac:
    `ssh-keygen -t ed25519 -f ~/.ssh/agent_ed25519 -C "ai-sandbox: <p>"`,
