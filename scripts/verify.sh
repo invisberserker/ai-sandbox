@@ -255,10 +255,12 @@ echo "== all flavors, one dir, concurrently (the suffix model) =="
 # windowless leg — see below).
 SMOKE="smoke-conc-$$"
 SMOKE_DIR="/mnt/projects/$SMOKE"
+SMOKE_CFG="$(mktemp -d)"
 REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 if ! image_exists ai-opencode:latest || ! image_exists ai-deepseek:latest \
    || ! image_exists ai-whiteboard:latest || ! image_exists ai-chamber:latest \
    || ! image_exists ai-pi:latest; then
+  rm -rf "$SMOKE_CFG"
   bad "concurrency smoke skipped — build all five flavors first (just build)"
 else
   mkdir -p "$SMOKE_DIR"
@@ -266,7 +268,8 @@ else
   # DSH_PORT=3099 and CHAMBER_PORT=3100 are deliberately NOT the 3080/3090
   # defaults: a REAL project may be up on the VM (e.g. the user's own) —
   # the smoke must never claim its port. Same idea as the windows below
-  # (3530s / 3540s / 3550s).
+  # (3530s / 3540s / 3550s). Config lives in $SMOKE_CFG (/mnt/sandbox-cfg is
+  # read-only inside the VM).
   printf '%s\n' \
     'SANDBOX_IMAGE=ai-whiteboard:latest' \
     'SANDBOX_PORTS=1' \
@@ -275,15 +278,15 @@ else
     'DSH_PORT=3099' \
     'CHAMBER_PORT_BASE=3550' 'CHAMBER_PORT_BASE_END=3559' \
     'CHAMBER_PORT=3100' \
-    > "$SMOKE_DIR/.sandbox.env"
+    > "$SMOKE_CFG/.sandbox.env"
 
-  SANDBOX_IMAGE=ai-opencode:latest docker compose --env-file "$SMOKE_DIR/.sandbox.env" \
+  SANDBOX_IMAGE=ai-opencode:latest SANDBOX_CFG_DIR="$SMOKE_CFG" docker compose --env-file "$SMOKE_CFG/.sandbox.env" \
     -f "$REPO_DIR/sandbox/compose.sandbox.yaml" -f "$REPO_DIR/sandbox/compose.ports.yaml" \
     --project-directory "$SMOKE_DIR" --project-name "$SMOKE" up -d >/dev/null 2>&1 \
     && ok "conc: opencode sandbox boots (project $SMOKE)" \
     || bad "conc: opencode sandbox boots (project $SMOKE)"
 
-  SANDBOX_IMAGE=ai-deepseek:latest docker compose --env-file "$SMOKE_DIR/.sandbox.env" \
+  SANDBOX_IMAGE=ai-deepseek:latest SANDBOX_CFG_DIR="$SMOKE_CFG" docker compose --env-file "$SMOKE_CFG/.sandbox.env" \
     -f "$REPO_DIR/sandbox/compose.sandbox.yaml" -f "$REPO_DIR/sandbox/compose.ports.yaml" \
     -f "$REPO_DIR/sandbox/compose.dsh.yaml" -f "$REPO_DIR/sandbox/compose.dsh.ports.yaml" \
     --project-directory "$SMOKE_DIR" --project-name "$SMOKE-dsh" up -d >/dev/null 2>&1 \
@@ -295,13 +298,13 @@ else
   # claim is the designed loud failure (concurrent window projects need
   # distinct ranges; the dsh/chamber legs show the per-flavor windows
   # instead).
-  SANDBOX_IMAGE=ai-whiteboard:latest docker compose --env-file "$SMOKE_DIR/.sandbox.env" \
+  SANDBOX_IMAGE=ai-whiteboard:latest SANDBOX_CFG_DIR="$SMOKE_CFG" docker compose --env-file "$SMOKE_CFG/.sandbox.env" \
     -f "$REPO_DIR/sandbox/compose.sandbox.yaml" \
     --project-directory "$SMOKE_DIR" --project-name "$SMOKE-clean" up -d >/dev/null 2>&1 \
     && ok "conc: whiteboard (-clean) boots alongside the agent flavors" \
     || bad "conc: whiteboard (-clean) boots alongside the agent flavors"
 
-  SANDBOX_IMAGE=ai-chamber:latest docker compose --env-file "$SMOKE_DIR/.sandbox.env" \
+  SANDBOX_IMAGE=ai-chamber:latest SANDBOX_CFG_DIR="$SMOKE_CFG" docker compose --env-file "$SMOKE_CFG/.sandbox.env" \
     -f "$REPO_DIR/sandbox/compose.sandbox.yaml" -f "$REPO_DIR/sandbox/compose.ports.yaml" \
     -f "$REPO_DIR/sandbox/compose.chamber.yaml" -f "$REPO_DIR/sandbox/compose.chamber.ports.yaml" \
     --project-directory "$SMOKE_DIR" --project-name "$SMOKE-chamber" up -d >/dev/null 2>&1 \
@@ -311,7 +314,7 @@ else
   # The pi leg also runs WINDOWLESS (same PORT_BASE collision logic as
   # -clean): its plain-window behavior is asserted on the rendered
   # config below instead of by claiming the range a second time.
-  SANDBOX_IMAGE=ai-pi:latest docker compose --env-file "$SMOKE_DIR/.sandbox.env" \
+  SANDBOX_IMAGE=ai-pi:latest SANDBOX_CFG_DIR="$SMOKE_CFG" docker compose --env-file "$SMOKE_CFG/.sandbox.env" \
     -f "$REPO_DIR/sandbox/compose.sandbox.yaml" \
     -f "$REPO_DIR/sandbox/compose.pi.yaml" \
     --project-directory "$SMOKE_DIR" --project-name "$SMOKE-pi" up -d >/dev/null 2>&1 \
@@ -340,7 +343,7 @@ else
     bad "conc: per-flavor volume namespaces (no shared docker stores)"
   fi
 
-  CFG="$(SANDBOX_IMAGE=ai-deepseek:latest docker compose --env-file "$SMOKE_DIR/.sandbox.env" \
+  CFG="$(SANDBOX_IMAGE=ai-deepseek:latest SANDBOX_CFG_DIR="$SMOKE_CFG" docker compose --env-file "$SMOKE_CFG/.sandbox.env" \
     -f "$REPO_DIR/sandbox/compose.sandbox.yaml" -f "$REPO_DIR/sandbox/compose.ports.yaml" \
     -f "$REPO_DIR/sandbox/compose.dsh.yaml" -f "$REPO_DIR/sandbox/compose.dsh.ports.yaml" \
     --project-directory "$SMOKE_DIR" --project-name "$SMOKE-dsh" config 2>/dev/null || true)"
@@ -351,7 +354,7 @@ else
     bad "conc: dsh !override replaces the opencode window (compose >= 2.24 required?)"
   fi
   # Same env, but without the opt-in dsh ports file: UI only, no dev window.
-  CFG_NOPORTS="$(SANDBOX_IMAGE=ai-deepseek:latest docker compose --env-file "$SMOKE_DIR/.sandbox.env" \
+  CFG_NOPORTS="$(SANDBOX_IMAGE=ai-deepseek:latest SANDBOX_CFG_DIR="$SMOKE_CFG" docker compose --env-file "$SMOKE_CFG/.sandbox.env" \
     -f "$REPO_DIR/sandbox/compose.sandbox.yaml" \
     -f "$REPO_DIR/sandbox/compose.dsh.yaml" \
     --project-directory "$SMOKE_DIR" --project-name "$SMOKE-dsh" config 2>/dev/null || true)"
@@ -374,7 +377,7 @@ else
   # `docker compose config` normalizes list-style entries to map form
   # (`DO_NOT_TRACK: "1"`), so a literal `DO_NOT_TRACK=1` grep would
   # never match — the patterns cover map and list forms alike.
-  CFG_CH="$(SANDBOX_IMAGE=ai-chamber:latest docker compose --env-file "$SMOKE_DIR/.sandbox.env" \
+  CFG_CH="$(SANDBOX_IMAGE=ai-chamber:latest SANDBOX_CFG_DIR="$SMOKE_CFG" docker compose --env-file "$SMOKE_CFG/.sandbox.env" \
     -f "$REPO_DIR/sandbox/compose.sandbox.yaml" -f "$REPO_DIR/sandbox/compose.ports.yaml" \
     -f "$REPO_DIR/sandbox/compose.chamber.yaml" -f "$REPO_DIR/sandbox/compose.chamber.ports.yaml" \
     --project-directory "$SMOKE_DIR" --project-name "$SMOKE-chamber" config 2>/dev/null || true)"
@@ -388,7 +391,7 @@ else
     bad "conc: chamber !override / telemetry floor (compose >= 2.24 required?)"
   fi
   # Same env, but without the opt-in chamber ports file: UI only, no dev window.
-  CFG_CH_NOPORTS="$(SANDBOX_IMAGE=ai-chamber:latest docker compose --env-file "$SMOKE_DIR/.sandbox.env" \
+  CFG_CH_NOPORTS="$(SANDBOX_IMAGE=ai-chamber:latest SANDBOX_CFG_DIR="$SMOKE_CFG" docker compose --env-file "$SMOKE_CFG/.sandbox.env" \
     -f "$REPO_DIR/sandbox/compose.sandbox.yaml" \
     -f "$REPO_DIR/sandbox/compose.chamber.yaml" \
     --project-directory "$SMOKE_DIR" --project-name "$SMOKE-chamber" config 2>/dev/null || true)"
@@ -405,7 +408,7 @@ else
   # ports file merged the plain window survives untouched (no
   # !override), and the routing-load-bearing PI_OFFLINE pin renders into
   # the environment (map form, like the telemetry floor greps above).
-  CFG_PI="$(SANDBOX_IMAGE=ai-pi:latest docker compose --env-file "$SMOKE_DIR/.sandbox.env" \
+  CFG_PI="$(SANDBOX_IMAGE=ai-pi:latest SANDBOX_CFG_DIR="$SMOKE_CFG" docker compose --env-file "$SMOKE_CFG/.sandbox.env" \
     -f "$REPO_DIR/sandbox/compose.sandbox.yaml" -f "$REPO_DIR/sandbox/compose.ports.yaml" \
     -f "$REPO_DIR/sandbox/compose.pi.yaml" \
     --project-directory "$SMOKE_DIR" --project-name "$SMOKE-pi" config 2>/dev/null || true)"
@@ -495,25 +498,25 @@ else
   # killed run might have left), then every project down -v
   relay_ids="$(docker ps -aq --filter label=ai-sandbox.relay="$SMOKE" 2>/dev/null)"
   [ -n "$relay_ids" ] && docker rm -f $relay_ids >/dev/null 2>&1 || true
-  SANDBOX_IMAGE=ai-opencode:latest docker compose --env-file "$SMOKE_DIR/.sandbox.env" \
+  SANDBOX_IMAGE=ai-opencode:latest SANDBOX_CFG_DIR="$SMOKE_CFG" docker compose --env-file "$SMOKE_CFG/.sandbox.env" \
     -f "$REPO_DIR/sandbox/compose.sandbox.yaml" -f "$REPO_DIR/sandbox/compose.ports.yaml" \
     --project-directory "$SMOKE_DIR" --project-name "$SMOKE" down -v >/dev/null 2>&1 || true
-  SANDBOX_IMAGE=ai-deepseek:latest docker compose --env-file "$SMOKE_DIR/.sandbox.env" \
+  SANDBOX_IMAGE=ai-deepseek:latest SANDBOX_CFG_DIR="$SMOKE_CFG" docker compose --env-file "$SMOKE_CFG/.sandbox.env" \
     -f "$REPO_DIR/sandbox/compose.sandbox.yaml" -f "$REPO_DIR/sandbox/compose.ports.yaml" \
     -f "$REPO_DIR/sandbox/compose.dsh.yaml" -f "$REPO_DIR/sandbox/compose.dsh.ports.yaml" \
     --project-directory "$SMOKE_DIR" --project-name "$SMOKE-dsh" down -v >/dev/null 2>&1 || true
-  SANDBOX_IMAGE=ai-chamber:latest docker compose --env-file "$SMOKE_DIR/.sandbox.env" \
+  SANDBOX_IMAGE=ai-chamber:latest SANDBOX_CFG_DIR="$SMOKE_CFG" docker compose --env-file "$SMOKE_CFG/.sandbox.env" \
     -f "$REPO_DIR/sandbox/compose.sandbox.yaml" -f "$REPO_DIR/sandbox/compose.ports.yaml" \
     -f "$REPO_DIR/sandbox/compose.chamber.yaml" -f "$REPO_DIR/sandbox/compose.chamber.ports.yaml" \
     --project-directory "$SMOKE_DIR" --project-name "$SMOKE-chamber" down -v >/dev/null 2>&1 || true
-  SANDBOX_IMAGE=ai-pi:latest docker compose --env-file "$SMOKE_DIR/.sandbox.env" \
+  SANDBOX_IMAGE=ai-pi:latest SANDBOX_CFG_DIR="$SMOKE_CFG" docker compose --env-file "$SMOKE_CFG/.sandbox.env" \
     -f "$REPO_DIR/sandbox/compose.sandbox.yaml" \
     -f "$REPO_DIR/sandbox/compose.pi.yaml" \
     --project-directory "$SMOKE_DIR" --project-name "$SMOKE-pi" down -v >/dev/null 2>&1 || true
-  SANDBOX_IMAGE=ai-whiteboard:latest docker compose --env-file "$SMOKE_DIR/.sandbox.env" \
+  SANDBOX_IMAGE=ai-whiteboard:latest SANDBOX_CFG_DIR="$SMOKE_CFG" docker compose --env-file "$SMOKE_CFG/.sandbox.env" \
     -f "$REPO_DIR/sandbox/compose.sandbox.yaml" \
     --project-directory "$SMOKE_DIR" --project-name "$SMOKE-clean" down -v >/dev/null 2>&1 || true
-  rm -rf "$SMOKE_DIR"
+  rm -rf "$SMOKE_DIR" "$SMOKE_CFG"
   if ! docker ps -aq --filter name="^${SMOKE}" | grep -q . && ! docker volume ls -q | grep -q "^${SMOKE}"; then
     ok "conc: teardown clean (containers, volumes, smoke dir gone)"
   else

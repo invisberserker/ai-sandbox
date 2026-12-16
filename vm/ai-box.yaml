@@ -59,15 +59,18 @@ images:
 # --- File sharing ---------------------------------------------------------------
 # virtiofs: the only host-sharing fast enough for source-tree I/O.
 # SCOPE IS THE TIER-0 SECURITY BOUNDARY (docs/SECURITY.md): the VM sees
-# exactly two paths — ~/ai-projects (writable) and ~/.ai-secrets
-# (READ-ONLY, outside the writable share so even a full VM-root
-# compromise can read keys but never touch the Mac's only copy).
+# ~/ai-projects (writable), ~/.config/ai-sandbox-projects (READ-ONLY
+# per-project sandbox configs so agents in /workspace cannot tamper with
+# limits, ports, or gateway tokens), and ~/.ai-secrets (READ-ONLY).
 # Everything else on the Mac does not exist from the VM's point of view.
 mountType: "virtiofs"
 mounts:
   - location: "~/ai-projects"
     mountPoint: "/mnt/projects"
     writable: true
+  - location: "~/.config/ai-sandbox-projects"
+    mountPoint: "/mnt/sandbox-cfg"
+    writable: false
   - location: "~/.ai-secrets"
     mountPoint: "/mnt/secrets"
     writable: false

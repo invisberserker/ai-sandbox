@@ -8,9 +8,12 @@ section here first.
 
 ```
 Tier 0  macOS host
-        Source of truth for code (~/ai-projects/<proj>) and secrets
-        (~/.ai-secrets, 0600, shared into the VM read-only). The stack can
-        write only ~/ai-projects; nothing else on the Mac is touched.
+        Source of truth for code (~/ai-projects/<proj>), per-project
+        sandbox config (~/.config/ai-sandbox-projects/<proj>, shared
+        into the VM read-only), and secrets (~/.ai-secrets, 0600,
+        shared into the VM read-only). The stack can write only
+        ~/ai-projects (plus ~/.config/ai-sandbox-projects on `just new`);
+        nothing else on the Mac is touched.
 
 Tier 1  Lima VM "ai-box"  (vm/ai-box.yaml)
         A disposable appliance: outer dockerd, sysbox runtime, credential
@@ -27,14 +30,18 @@ Tier 2  Per-flavor sandboxes  (sandbox/compose.sandbox.yaml)
 
 ### Tier 0 boundary
 
-Lima mounts exactly two paths: `~/ai-projects → /mnt/projects` (writable)
-and `~/.ai-secrets → /mnt/secrets` (read-only). The rest of the Mac home
+Lima mounts exactly three paths: `~/ai-projects → /mnt/projects` (writable),
+`~/.config/ai-sandbox-projects → /mnt/sandbox-cfg` (read-only), and
+`~/.ai-secrets → /mnt/secrets` (read-only). The rest of the Mac home
 does not exist from the VM's perspective — not read-only, absent. This is
 the strongest isolation property in the whole design and it costs nothing.
-Keeping the secrets share read-only means a full VM compromise can read
-the key file (the gateway must) but can never tamper with or delete the
-Mac's only copy. Everything else (user namespaces, cgroup limits, the
-gateway) is defense-in-depth behind it.
+Keeping per-project configs (`.sandbox.env`, `.ai.env`) outside the
+writable workspace mount means an agent in `/workspace` cannot rewrite its
+own CPU/RAM/PID ceilings, ports, or startup env. Keeping the secrets share
+read-only means a full VM compromise can read the key file (the gateway
+must) but can never tamper with or delete the Mac's only copy. Everything
+else (user namespaces, cgroup limits, the gateway) is defense-in-depth
+behind it.
 
 ### Tier 1: why one VM and not N
 

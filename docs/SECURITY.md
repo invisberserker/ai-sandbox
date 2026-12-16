@@ -11,7 +11,7 @@ containment + credential isolation, not intrusion detection.
 
 | # | Wall | Stops | Doesn't stop |
 | --- | --- | --- | --- |
-| 0 | Scoped virtiofs mounts: the VM sees only `~/ai-projects` (writable) and `~/.ai-secrets` (read-only) | Any access to `~/.ssh`, `~/.aws`, browser profiles, the rest of the Mac filesystem; tampering with the Mac's only copy of the keys (read-only share) | Damage *within* ~/ai-projects — commit often; the VM can still READ the key file (the gateway must) |
+| 0 | Scoped virtiofs mounts: the VM sees only `~/ai-projects` (writable), `~/.config/ai-sandbox-projects` (read-only), and `~/.ai-secrets` (read-only) | Any access to `~/.ssh`, `~/.aws`, browser profiles, the rest of the Mac filesystem; agents in `/workspace` tampering with `.sandbox.env`/`.ai.env` (resource caps, ports, startup env); tampering with the Mac's only copy of the keys | Damage *within* ~/ai-projects — commit often; the VM can still READ the key file (the gateway must) |
 | 1 | sysbox user namespace: sandbox root = unprivileged UID on the VM; no `privileged:true` anywhere | VM takeover from a sandbox; one sandbox touching another's processes/sockets | Resource abuse (handled by wall 3) |
 | 2 | Private inner dockerd per sandbox | `docker system prune` etc. hitting other projects; sibling-container port collisions | Anything happening *inside* its own docker |
 | 3 | Per-sandbox cgroup ceilings (`cpus`, `mem_limit`, `pids_limit`) | One agent starving the shared VM pool; fork bombs | Slow, legal-but-heavy builds |

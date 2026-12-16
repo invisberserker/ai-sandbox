@@ -38,6 +38,8 @@ set dotenv-path := ".just.env"
 vm_name    := env_var_or_default("VM_NAME", "ai-box")
 repo_dir   := justfile_directory()
 repo_in_vm := "/mnt/projects/ai-sandbox" # the repo as seen INSIDE the VM
+cfg_root   := env_var("HOME") / ".config/ai-sandbox-projects"
+cfg_in_vm  := "/mnt/sandbox-cfg"         # read-only per-project config mount inside the VM
 
 # ─── internal plumbing ────────────────────────────────────────────────────────
 
@@ -107,8 +109,17 @@ compose vm project *args:
     [[ "$base" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || { echo "invalid project name '$base'" >&2; exit 1; }
     d="$HOME/ai-projects/$base"
     g="/mnt/projects/$base"
+    cfg_dir="{{cfg_root}}/$base"
+    cfg_g="{{cfg_in_vm}}/$base"
     [ -d "$d" ] || { echo "no project dir ~/ai-projects/$base (try: just new $base)" >&2; exit 1; }
-    [ -f "$d/.sandbox.env" ] || { echo "no ~/ai-projects/$base/.sandbox.env (try: just new $base)" >&2; exit 1; }
+    if [ ! -f "$cfg_dir/.sandbox.env" ]; then
+        if [ -f "$d/.sandbox.env" ]; then
+            echo "legacy in-workspace config found in ~/ai-projects/$base — run: just new $base (migrates it)" >&2
+        else
+            echo "no ~/.config/ai-sandbox-projects/$base/.sandbox.env (try: just new $base)" >&2
+        fi
+        exit 1
+    fi
     # compose-style value: last assignment wins, inline comment stripped.
     env_value() { # env_value <file> <key>
         [ -f "$1" ] || return 0
@@ -116,13 +127,13 @@ compose vm project *args:
           | sed 's/[[:space:]]*#.*$//; s/^[[:space:]]*//; s/[[:space:]]*$//'
     }
     # Optional shared tag pin — all flavors are built together by `just build`.
-    tag="$(env_value "$d/.sandbox.env" IMAGE_TAG)"
+    tag="$(env_value "$cfg_dir/.sandbox.env" IMAGE_TAG)"
     if [ -n "$tag" ] && [[ ! "$tag" =~ ^[A-Za-z0-9._-]+$ ]]; then
-        echo "invalid IMAGE_TAG '$tag' in $d/.sandbox.env (allowed: A-Za-z0-9._-)" >&2
+        echo "invalid IMAGE_TAG '$tag' in $cfg_dir/.sandbox.env (allowed: A-Za-z0-9._-)" >&2
         exit 1
     fi
     ports_on=0
-    [ "$(env_value "$d/.sandbox.env" SANDBOX_PORTS)" = "1" ] && ports_on=1
+    [ "$(env_value "$cfg_dir/.sandbox.env" SANDBOX_PORTS)" = "1" ] && ports_on=1
     files=(-f "{{repo_in_vm}}/sandbox/compose.sandbox.yaml")
     if [ "$ports_on" = "1" ]; then
         files+=(-f "{{repo_in_vm}}/sandbox/compose.ports.yaml")
@@ -151,10 +162,9 @@ compose vm project *args:
     # verb keeps honest failure reporting.
     rc=0
     limactl shell "$vm" -- bash -lc \
-      'cd "$1" && export SANDBOX_IMAGE="$2" && shift 2 && docker compose "$@"' \
-      _ "$g" "ai-$flavor:${tag:-latest}" \
-      --env-file "$g/.sandbox.env" "${files[@]}" \
-      --project-directory . --project-name "$p" {{args}} || rc=$?
+      'cd "$1" && export SANDBOX_IMAGE="$2" SANDBOX_CFG_DIR="$3" && shift 3 && docker compose --env-file "$SANDBOX_CFG_DIR/.sandbox.env" "$@"' \
+      _ "$g" "ai-$flavor:${tag:-latest}" "$cfg_g" \
+      "${files[@]}" --project-directory . --project-name "$p" {{args}} || rc=$?
     case "{{args}}" in
         logs*\ -f\ *|logs*\ --follow\ *) [ "$rc" -eq 130 ] && exit 0 ;;
     esac
@@ -170,14 +180,26 @@ vm-up name=vm_name:
     vm="{{name}}"
     [[ "$vm" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "invalid VM name '$vm'" >&2; exit 1; }
     command -v limactl >/dev/null 2>&1 || { echo "lima missing: brew install lima" >&2; exit 1; }
-    # Both lima mounts must exist on the Mac before start (secrets share is
-    # read-only — created once, edited by hand, never written by the stack).
-    mkdir -p ~/ai-projects ~/.ai-secrets
+    # Lima mounts must exist on the Mac before start.
+    mkdir -p ~/ai-projects ~/.config/ai-sandbox-projects ~/.ai-secrets
+    chmod 700 ~/.config/ai-sandbox-projects
     # .lima.env (optional, gitignored): creation-time lima overrides, one
     # limactl --set per `path=value` line. Creation only — see .lima.env.example.
     LIMA_ENV="{{repo_dir}}/.lima.env"
     exists=0
     if limactl list -q 2>/dev/null | grep -q "^${vm}$"; then exists=1; fi
+    if [ "$exists" = 1 ]; then
+        vm_dir="$(limactl list "$vm" --format '{{"{{"}}.Dir{{"}}"}}' 2>/dev/null || true)"
+        if [ -n "$vm_dir" ] && [ -f "$vm_dir/lima.yaml" ] && ! grep -q '/mnt/sandbox-cfg' "$vm_dir/lima.yaml"; then
+            echo "VM '$vm' predates the read-only config mount (~/.config/ai-sandbox-projects -> /mnt/sandbox-cfg)."
+            read -r -p "VM '$vm' predates the config mount; apply it? This restarts the VM and stops running sandboxes. [y/N] " a
+            [ "$a" = "y" ] || exit 1
+            if [ "$(limactl list "$vm" --format '{{"{{"}}.Status{{"}}"}}' 2>/dev/null || true)" = "Running" ]; then
+                limactl stop "$vm"
+            fi
+            limactl edit "$vm" --set '.mounts = [{"location":"~/ai-projects","mountPoint":"/mnt/projects","writable":true},{"location":"~/.config/ai-sandbox-projects","mountPoint":"/mnt/sandbox-cfg","writable":false},{"location":"~/.ai-secrets","mountPoint":"/mnt/secrets","writable":false}]'
+        fi
+    fi
     set --
     if [ -f "$LIMA_ENV" ]; then
         if [ "$exists" = 1 ]; then
@@ -400,8 +422,8 @@ ls vm=vm_name:
     n_up=0; n_shell=0; n_stopped=0
     if [ "$vm_ok" = 1 ]; then
         while IFS= read -r d; do
-            [ -f "$d/.sandbox.env" ] || continue
             pname="${d##*/}"
+            [ -f "{{cfg_root}}/$pname/.sandbox.env" ] || continue
             for f in "" "-dsh" "-chamber" "-pi" "-clean"; do
                 fname="${pname}${f}"
                 if have "$volumes" "${fname}_inner-docker-data"; then
@@ -446,12 +468,17 @@ ls vm=vm_name:
     last="$(printf '%s\n' "$dirs" | tail -1)"
     while IFS= read -r d; do
         name="${d##*/}"
+        cfg_file="{{cfg_root}}/$name/.sandbox.env"
         if [ "$d" = "$last" ]; then g1="└─"; cbar="   "; else g1="├─"; cbar="│  "; fi
         mark=""
         [ "$d" = "{{repo_dir}}" ] && mark="  ${dc}(this repo)${rc}"
         printf '%s %s%s\n' "${dc}${g1}${rc}" "${bold}${name}${rc}" "$mark"
-        if [ ! -f "$d/.sandbox.env" ]; then
-            note_row "$cbar" "no .sandbox.env" "just new ${name}"
+        if [ ! -f "$cfg_file" ]; then
+            if [ -f "$d/.sandbox.env" ]; then
+                note_row "$cbar" "legacy config" "just new ${name}"
+            else
+                note_row "$cbar" "no config" "just new ${name}"
+            fi
             continue
         fi
         if [ "$vm_ok" != 1 ]; then continue; fi
@@ -491,12 +518,12 @@ ls vm=vm_name:
             weburl=""
             case "$f" in
                 -dsh)
-                    port="$(sed -n 's/^DSH_PORT=//p' "$d/.sandbox.env" 2>/dev/null | tail -1 \
+                    port="$(sed -n 's/^DSH_PORT=//p' "$cfg_file" 2>/dev/null | tail -1 \
                         | sed 's/[[:space:]]*#.*$//; s/^[[:space:]]*//; s/[[:space:]]*$//')"
                     weburl="http://localhost:${port:-3080}"
                     ;;
                 -chamber)
-                    port="$(sed -n 's/^CHAMBER_PORT=//p' "$d/.sandbox.env" 2>/dev/null | tail -1 \
+                    port="$(sed -n 's/^CHAMBER_PORT=//p' "$cfg_file" 2>/dev/null | tail -1 \
                         | sed 's/[[:space:]]*#.*$//; s/^[[:space:]]*//; s/[[:space:]]*$//')"
                     weburl="http://localhost:${port:-3090}"
                     ;;
@@ -562,7 +589,21 @@ ls vm=vm_name:
         fi
     fi
 
-# new NAME — scaffold ~/ai-projects/NAME for any flavor suffix.
+    # Flag orphaned config dirs under ~/.config/ai-sandbox-projects/ whose
+    # ~/ai-projects/<name> directory no longer exists.
+    stale_cfgs=""
+    if [ -d "{{cfg_root}}" ]; then
+        while IFS= read -r cd_path; do
+            cname="${cd_path##*/}"
+            [ -d "$root/$cname" ] || stale_cfgs="${stale_cfgs:+${stale_cfgs}, }${cname}"
+        done < <(find "{{cfg_root}}" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | LC_ALL=C sort)
+    fi
+    if [ -n "$stale_cfgs" ]; then
+        echo
+        printf '%s\n' "${dc}stale config (no project dir): ${stale_cfgs} — rm -rf ~/.config/ai-sandbox-projects/<name>${rc}"
+    fi
+
+# new NAME — scaffold ~/ai-projects/NAME and ~/.config/ai-sandbox-projects/NAME.
 [group('projects')]
 new name:
     #!/bin/bash
@@ -577,19 +618,31 @@ new name:
             echo "project name '$p' ends in the reserved -$suffix flavor suffix — create the bare dir: just new ${p%-$suffix}, then: just up $p" >&2
             exit 1 ;;
     esac
-    d="$HOME/ai-projects/{{name}}"
+    d="$HOME/ai-projects/$p"
+    cfg="{{cfg_root}}/$p"
     mkdir -p "$d"
-    if [ ! -f "$d/.sandbox.env" ]; then
-        cp "{{repo_dir}}/sandbox/sandbox.env.example" "$d/.sandbox.env"
-        echo "created $d/.sandbox.env (flavor-agnostic — the flavor comes from the verb's project-name suffix)"
-    else
-        echo "$d/.sandbox.env exists — leaving it alone"
+    install -d -m 0700 "{{cfg_root}}" "$cfg"
+    if [ -f "$d/.sandbox.env" ] && [ ! -f "$cfg/.sandbox.env" ]; then
+        mv "$d/.sandbox.env" "$cfg/.sandbox.env"
+        echo "migrated $d/.sandbox.env -> $cfg/.sandbox.env"
     fi
-    echo "enter with:   just up {{name}}          (OpenCode TUI; then: just attach {{name}})"
-    echo "web UI:       just up {{name}}-dsh      (DeepSeek Harness; URL printed after start)"
-    echo "web UI:       just up {{name}}-chamber  (OpenChamber, OpenCode engine; URL + password after start)"
-    echo "agent TUI:    just up {{name}}-pi       (Pi coding agent; run 'pi' inside)"
-    echo "no agent:     just up {{name}}-clean    (ai-whiteboard toolchains)"
+    if [ -f "$d/.ai.env" ] && [ ! -f "$cfg/.ai.env" ]; then
+        mv "$d/.ai.env" "$cfg/.ai.env"
+        echo "migrated $d/.ai.env -> $cfg/.ai.env"
+    fi
+    if [ ! -f "$cfg/.sandbox.env" ]; then
+        cp "{{repo_dir}}/sandbox/sandbox.env.example" "$cfg/.sandbox.env"
+        echo "created $cfg/.sandbox.env (flavor-agnostic — the flavor comes from the verb's project-name suffix)"
+    else
+        echo "$cfg/.sandbox.env exists — leaving existing settings alone"
+    fi
+    chmod 600 "$cfg/.sandbox.env"
+    [ -f "$cfg/.ai.env" ] && chmod 600 "$cfg/.ai.env"
+    echo "enter with:   just up $p          (OpenCode TUI; then: just attach $p)"
+    echo "web UI:       just up $p-dsh      (DeepSeek Harness; URL printed after start)"
+    echo "web UI:       just up $p-chamber  (OpenChamber, OpenCode engine; URL + password after start)"
+    echo "agent TUI:    just up $p-pi       (Pi coding agent; run 'pi' inside)"
+    echo "no agent:     just up $p-clean    (ai-whiteboard toolchains)"
 
 # Long agent sessions: `just up` + `just attach` + tmux inside.
 
@@ -645,14 +698,14 @@ up name vm=vm_name:
     just -f {{justfile()}} compose "$vm" "$p" up -d
     case "$p" in
       *-dsh)
-        f="$HOME/ai-projects/${p%-dsh}/.sandbox.env"
+        f="{{cfg_root}}/${p%-dsh}/.sandbox.env"
         port="$(sed -n 's/^DSH_PORT=//p' "$f" 2>/dev/null | tail -1 \
           | sed 's/[[:space:]]*#.*$//; s/^[[:space:]]*//; s/[[:space:]]*$//')"
         echo "DSH web UI:  http://localhost:${port:-3080}"
         echo "first auth:  just logs $p — open the /deepseek?token=… link it prints"
         ;;
       *-chamber)
-        f="$HOME/ai-projects/${p%-chamber}/.sandbox.env"
+        f="{{cfg_root}}/${p%-chamber}/.sandbox.env"
         port="$(sed -n 's/^CHAMBER_PORT=//p' "$f" 2>/dev/null | tail -1 \
           | sed 's/[[:space:]]*#.*$//; s/^[[:space:]]*//; s/[[:space:]]*$//')"
         echo "OpenChamber web UI:  http://localhost:${port:-3090}"
@@ -780,7 +833,7 @@ activate vm=vm_name:
     #    dir. Unconditional — a failed or killed run leaves nothing
     #    behind, and the fixed name self-heals any residue it finds.
     just -f {{justfile()}} compose "$vm" "$name" down -v || true
-    rm -rf "$d"
+    rm -rf "$d" "{{cfg_root}}/$name"
     [ "$rc" -eq 0 ] || { echo "activation failed (hints above); burner '$name' swept anyway" >&2; exit "$rc"; }
     echo "opencode go window activated on '$vm' — burner '$name' swept."
 

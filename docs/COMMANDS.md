@@ -44,8 +44,12 @@ internal plumbing behind the verbs below — not part of the API.
 ## Projects
 
 Every project verb requires a one-time `just new <name>` (it creates the
-project's flavor-agnostic `.sandbox.env`); the commands fail with a hint
-if it's missing.
+project's flavor-agnostic `.sandbox.env` in
+`~/.config/ai-sandbox-projects/<name>/`); the commands fail with a hint
+if it's missing (or offer to migrate legacy in-workspace files).
+`just ls` flags any orphaned directories left in
+`~/.config/ai-sandbox-projects/` after you delete a project under
+`~/ai-projects/` so stale configs don't accumulate unnoticed.
 
 **Flavors are per-invocation.** Every project verb takes the project
 name with an optional flavor suffix: `<name>` runs the OpenCode TUI
@@ -64,7 +68,7 @@ must never itself end in a reserved flavor suffix (`-dsh`, `-chamber`,
 | Command | What it does |
 | --- | --- |
 | `just ls [vm]` | One-screen tree of `~/ai-projects`: every dir (scaffolded or not, repo marked), the flavors that have EVER been used — decided by their docker volumes, which both `shell` and `up` create and only `purge` removes — and each flavor's live state: `● up` (hint: attach), `◐ shell` (a live one-off session), `○ stopped` (volumes kept; hint: up). Each flavor row keeps state and next action aligned in fixed columns; `expose` relays and the `-dsh` / `-chamber` web UI URLs (`DSH_PORT` / `CHAMBER_PORT`, shown in every state — this is where you look up where to point the browser) hang underneath as indented child rows, so long endpoint lists never crowd the command. Relays are Mac:sandbox pairs — docker `-p` order, e.g. `relays 4500:4600` — and wrap at the value column on narrow terminals. On a TTY, statuses are color-coded, a running web UI URL is a clickable link, and `NO_COLOR` (or a pipe) disables styling. Read-only, at most one VM roundtrip; with the VM down it degrades to the project list plus a warning. |
-| `just new <name>` | Scaffold `~/ai-projects/<name>` with a flavor-agnostic `.sandbox.env` — one file, safe on an existing repo checkout. `<name>`: starts with a letter or digit, lowercase letters/digits/`-`/`_`, never a reserved flavor suffix. Pin a known-good image tag with `IMAGE_TAG=YYYYMMDD` in the file. |
+| `just new <name>` | Scaffold `~/ai-projects/<name>` and `~/.config/ai-sandbox-projects/<name>/.sandbox.env` — keeps sandbox config outside `/workspace` so agents cannot tamper with limits, ports, or startup env. Safe and idempotent on an existing repo checkout (also migrates legacy in-workspace `.sandbox.env`/`.ai.env`). `<name>`: starts with a letter or digit, lowercase letters/digits/`-`/`_`, never a reserved flavor suffix. Pin a known-good image tag with `IMAGE_TAG=YYYYMMDD` in `.sandbox.env`. |
 | `just shell <name>[-dsh|-chamber|-pi|-clean] [vm]` | One-off session: fresh container, **removed at exit** — fresh OS each run, volumes persist. For short, well-defined tasks in a CLOSED project. **Refused while ANY container of that flavor is running**: an up'd sandbox → use `attach`; a live/forgotten `shell` session → it holds the inner docker store, and the message names the container and how to remove it. |
 | `just up <name>[-dsh|-chamber|-pi|-clean] [vm]` | Open the project for work: the sandbox runs in the background and **keeps running** — live context (agent TUI, tmux, dev servers) accumulates across days and project switches. Also required for the ports window and IDE attach. Refused while a live `shell` session of that flavor holds the store. The `-dsh` form prints the DSH URL plus the first-auth hint; `-chamber` prints the OpenChamber URL plus the password hint; `-pi` prints nothing extra (TUI like the bare flavor — run `pi` inside). |
 | `just attach <name>[-dsh|-chamber|-pi|-clean] [vm]` | Your everyday entry once the flavor is `up`: bash inside the running sandbox. Exit the exec without stopping anything. |

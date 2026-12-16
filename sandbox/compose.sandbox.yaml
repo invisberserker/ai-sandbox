@@ -11,16 +11,19 @@
 #     -f ~/ai-projects/ai-sandbox/sandbox/compose.sandbox.yaml \
 #     --project-directory . --project-name <project> run --rm agent
 #
-# Knobs live in <project>/.sandbox.env (see sandbox/sandbox.env.example;
-# `just new` writes one). Passed via --env-file, so a repo's own `.env`
-# — the standard dotenv file your app reads — is never consulted by the
-# sandbox tooling. Named volumes are namespaced by the compose project
-# name, so this SAME file serves every project unchanged — and every
-# FLAVOR: the Justfile passes --project-name <dir>[-dsh|-chamber|-pi|-clean],
-# so the opencode, dsh, chamber, pi and clean sandboxes of one dir coexist as
-# separate compose projects (disjoint containers/volumes/networks) over
-# the same /workspace bind. The suffix selects the flavor image via the
-# SANDBOX_IMAGE env the Justfile exports (OS env beats --env-file).
+# Knobs live in ~/.config/ai-sandbox-projects/<project>/.sandbox.env (see
+# sandbox/sandbox.env.example; `just new` writes one), mounted read-only
+# into the VM at /mnt/sandbox-cfg/<project> so an agent inside /workspace
+# cannot tamper with resource ceilings, ports, or gateway tokens.
+# Passed via --env-file, so a repo's own `.env` — the standard dotenv file
+# your app reads — is never consulted by the sandbox tooling. Named volumes
+# are namespaced by the compose project name, so this SAME file serves
+# every project unchanged — and every FLAVOR: the Justfile passes
+# --project-name <dir>[-dsh|-chamber|-pi|-clean], so the opencode, dsh,
+# chamber, pi and clean sandboxes of one dir coexist as separate compose
+# projects (disjoint containers/volumes/networks) over the same /workspace
+# bind. The suffix selects the flavor image via the SANDBOX_IMAGE env the
+# Justfile exports (OS env beats --env-file).
 #
 # ISOLATION MODEL (docs/SECURITY.md): runtime sysbox-runc makes this a
 # "system container" — the agent is root INSIDE (apt install works, /etc is
@@ -160,18 +163,20 @@ services:
     # (MAKEFLAGS, UV_PYTHON, proxy vars...), entrypoint knobs like
     # SANDBOX_DNS, and DUMMY keys for extra gateway routes — never real
     # keys (the gateway swaps dummies in transit). NOT PATH: setting it
-    # here would REPLACE the image's toolchain PATH. Optional file —
-    # template: sandbox/ai.env.example; requires docker compose >= 2.24
-    # for `required: false`. NOTE the split with .sandbox.env: this
-    # `env_file` block injects every line into the container at start,
-    # while --env-file .sandbox.env only feeds compose's ${VAR}
+    # here would REPLACE the image's toolchain PATH. Optional file living
+    # in ~/.config/ai-sandbox-projects/<project>/.ai.env (read-only VM
+    # mount via SANDBOX_CFG_DIR, so agents cannot drop persistence into
+    # it) — template: sandbox/ai.env.example; requires docker compose
+    # >= 2.24 for `required: false`. NOTE the split with .sandbox.env:
+    # this `env_file` block injects every line into the container at
+    # start, while --env-file .sandbox.env only feeds compose's ${VAR}
     # substitution when rendering the config — that file is never
     # injected wholesale (a knob enters the container only where the
     # compose files interpolate it into `environment:`, e.g. DSH_PORT
     # in compose.dsh.yaml). If both set the same var, `environment:`
     # wins over `env_file:`.
     env_file:
-      - path: .ai.env
+      - path: ${SANDBOX_CFG_DIR:-/nonexistent}/.ai.env
         required: false
 
     volumes:

@@ -49,7 +49,8 @@ Read this before debugging any port.
   boot token; chamber: UI password in `just logs <p>-chamber`).
 
 **Worked example — fullstack web app, TUI and web flavors up.** Project
-`webapp`, vite on sandbox :5173, API on :5174. In `webapp/.sandbox.env`:
+`webapp`, vite on sandbox :5173, API on :5174. In
+`~/.config/ai-sandbox-projects/webapp/.sandbox.env`:
 
 ```bash
 SANDBOX_PORTS=1
