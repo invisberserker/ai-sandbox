@@ -288,7 +288,10 @@ work than it protects. Ask before giving an agent the keys to exfiltrate
 ## Known residual risks (accepted)
 
 - **virtiofs is writable both ways**: a sandbox trashing `/workspace`
-  trashes the Mac copy. Mitigate with git, not with walls.
+  trashes the Mac copy. Mitigate with git and the automatic APFS
+  copy-on-write snapshots (`~/.ai-snapshots/<project>/`, taken before
+  `just up` / `just shell`, restored with `just rollback <project>`), not
+  with walls.
 - **VM kernel escape from a user-ns sandbox**: requires a kernel 0day;
   the pinned kernel raises patch latency slightly (your call, documented
   in UPDATES.md).

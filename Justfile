@@ -70,6 +70,47 @@ _gateway_sync vm:
     [[ "$vm" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "invalid VM name '$vm'" >&2; exit 1; }
     bash "{{repo_dir}}/scripts/gateway-tokens.sh" "$vm"
 
+# internal: create an APFS CoW snapshot of ~/ai-projects/<base> under ~/.ai-snapshots/<base>/<ts>
+# and prune to SANDBOX_SNAPSHOT_KEEP (default 3). Non-fatal on error; opt out with SANDBOX_SNAPSHOT=0.
+[private]
+_snapshot base:
+    #!/bin/bash
+    set -euo pipefail
+    base="{{base}}"
+    [[ "$base" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || { echo "invalid project name '$base'" >&2; exit 1; }
+    d="$HOME/ai-projects/$base"
+    cfg="{{cfg_root}}/$base/.sandbox.env"
+    [ -d "$d" ] || exit 0
+    env_value() {
+        [ -f "$1" ] || return 0
+        sed -n "s/^$2=//p" "$1" | tail -1 \
+          | sed 's/[[:space:]]*#.*$//; s/^[[:space:]]*//; s/[[:space:]]*$//'
+    }
+    snap_on="$(env_value "$cfg" SANDBOX_SNAPSHOT)"
+    [ "${snap_on:-1}" = "0" ] && exit 0
+    keep="$(env_value "$cfg" SANDBOX_SNAPSHOT_KEEP)"
+    case "${keep:-3}" in
+        ''|*[!0-9]*|0) keep=3 ;;
+        *) keep="${keep:-3}" ;;
+    esac
+    snap_root="$HOME/.ai-snapshots/$base"
+    mkdir -p "$snap_root"
+    ts="$(date +%Y%m%d-%H%M%S)"
+    if [ -e "$snap_root/$ts" ]; then
+        sleep 1
+        ts="$(date +%Y%m%d-%H%M%S)"
+    fi
+    if cp -cR "$d" "$snap_root/$ts" 2>/dev/null; then
+        echo "snapshot: ~/.ai-snapshots/$base/$ts"
+        (ls -1 "$snap_root" 2>/dev/null | grep -E '^[0-9]{8}-[0-9]{6}$' | sort -r | tail -n +"$((keep + 1))" || true) \
+          | while IFS= read -r old; do
+              [ -n "$old" ] && rm -rf "$snap_root/$old"
+            done
+    else
+        rm -rf "$snap_root/$ts" 2>/dev/null || true
+        echo "WARN: APFS CoW snapshot failed for '$base' (continuing without snapshot)" >&2
+    fi
+
 # internal: remove this project-flavor's expose relays (label-scoped).
 # Called by clean/purge BEFORE `compose down` so the network removal
 # never trips over a relay attached to it.
@@ -700,6 +741,14 @@ shell name vm=vm_name:
         fi
         exit 1
     fi
+    case "$p" in
+      *-dsh)     base="${p%-dsh}" ;;
+      *-chamber) base="${p%-chamber}" ;;
+      *-pi)      base="${p%-pi}" ;;
+      *-clean)   base="${p%-clean}" ;;
+      *)         base="$p" ;;
+    esac
+    just -f {{justfile()}} _snapshot "$base"
     just -f {{justfile()}} _gateway_sync "$vm"
     just -f {{justfile()}} compose "$vm" "$p" run --rm agent
 
@@ -729,6 +778,16 @@ up name vm=vm_name:
         printf '  %s\n' $strays >&2
         echo "remove it before starting the up sandbox: limactl shell $vm -- docker rm -f <name>" >&2
         exit 1
+    fi
+    if ! printf '%s\n' "$running" | grep -qxF -- "$p-agent-1"; then
+        case "$p" in
+          *-dsh)     base="${p%-dsh}" ;;
+          *-chamber) base="${p%-chamber}" ;;
+          *-pi)      base="${p%-pi}" ;;
+          *-clean)   base="${p%-clean}" ;;
+          *)         base="$p" ;;
+        esac
+        just -f {{justfile()}} _snapshot "$base"
     fi
     just -f {{justfile()}} _gateway_sync "$vm"
     just -f {{justfile()}} compose "$vm" "$p" up -d
@@ -833,6 +892,68 @@ purge name vm=vm_name:
     [ "$a" = "y" ] || exit 0
     just -f {{justfile()}} sweep_relays "$vm" "$p"
     just -f {{justfile()}} compose "$vm" "$p" down -v
+
+# rollback NAME [TIMESTAMP] [VM] — list APFS snapshots or restore ~/ai-projects/NAME to TIMESTAMP.
+[group('projects')]
+rollback name ts="" vm=vm_name:
+    #!/bin/bash
+    set -euo pipefail
+    p="{{name}}"
+    ts="{{ts}}"
+    vm="{{vm}}"
+    [[ "$p" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || { echo "invalid project name '$p'" >&2; exit 1; }
+    [[ "$vm" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "invalid VM name '$vm'" >&2; exit 1; }
+    case "$p" in
+      *-dsh)     base="${p%-dsh}" ;;
+      *-chamber) base="${p%-chamber}" ;;
+      *-pi)      base="${p%-pi}" ;;
+      *-clean)   base="${p%-clean}" ;;
+      *)         base="$p" ;;
+    esac
+    [[ "$base" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || { echo "invalid project name '$base'" >&2; exit 1; }
+    d="$HOME/ai-projects/$base"
+    snap_root="$HOME/.ai-snapshots/$base"
+    if [ -z "$ts" ]; then
+        echo "== snapshots for '$base' (~/.ai-snapshots/$base) =="
+        snaps="$(ls -1 "$snap_root" 2>/dev/null | grep -E '^[0-9]{8}-[0-9]{6}$' | sort -r || true)"
+        if [ -z "$snaps" ]; then
+            echo "  (none yet — taken automatically before just up / just shell)"
+            exit 0
+        fi
+        printf '  %s\n' $snaps
+        echo
+        echo "restore with:  just rollback $base <timestamp>"
+        exit 0
+    fi
+    [[ "$ts" =~ ^[0-9]{8}-[0-9]{6}$ ]] || { echo "invalid snapshot timestamp '$ts' (expected YYYYMMDD-HHMMSS)" >&2; exit 1; }
+    [ -d "$snap_root/$ts" ] || { echo "snapshot not found: $snap_root/$ts" >&2; exit 1; }
+    if [ "$(limactl list "$vm" --format '{{"{{"}}.Status{{"}}"}}' 2>/dev/null || true)" = "Running" ]; then
+        active="$(limactl shell "$vm" -- bash -lc '
+          b="$1"
+          for s in "" "-dsh" "-chamber" "-pi" "-clean"; do
+            docker ps --filter "label=com.docker.compose.project=${b}${s}" --filter status=running --format "{{"{{"}}.Names{{"}}"}}"
+          done
+        ' _ "$base" 2>/dev/null || true)"
+        if [ -n "$active" ]; then
+            echo "refusing rollback: running sandbox container(s) for '$base':" >&2
+            printf '  %s\n' "$active" >&2
+            echo "stop them first (e.g. just clean $base)" >&2
+            exit 1
+        fi
+    fi
+    read -r -p "restore ~/ai-projects/$base to snapshot $ts (current dir moved to pre-rollback backup)? [y/N] " a
+    [ "$a" = "y" ] || exit 0
+    pre="pre-rollback-$(date +%Y%m%d-%H%M%S)"
+    if [ -d "$d" ]; then
+        mv "$d" "$snap_root/$pre"
+    fi
+    cp -cR "$snap_root/$ts" "$d"
+    (ls -1 "$snap_root" 2>/dev/null | grep -E '^pre-rollback-[0-9]{8}-[0-9]{6}$' | sort -r | tail -n +4 || true) \
+      | while IFS= read -r old; do
+          [ -n "$old" ] && rm -rf "$snap_root/$old"
+        done
+    echo "restored ~/ai-projects/$base from $ts"
+    [ -d "$snap_root/$pre" ] && echo "previous state saved at ~/.ai-snapshots/$base/$pre"
 
 # activate [VM] — the whole idle-morning ritual as one command: `new` a
 # burner sandbox, run the dad-joke curl inside it (scripts/go-keepalive.sh
