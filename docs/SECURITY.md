@@ -11,7 +11,7 @@ containment + credential isolation, not intrusion detection.
 
 | # | Wall | Stops | Doesn't stop |
 | --- | --- | --- | --- |
-| 0 | Scoped virtiofs mounts: the VM sees only `~/ai-projects` (writable), `~/.config/ai-sandbox-projects` (read-only), and `~/.ai-secrets` (read-only) | Any access to `~/.ssh`, `~/.aws`, browser profiles, the rest of the Mac filesystem; agents in `/workspace` tampering with `.sandbox.env`/`.ai.env` (resource caps, ports, startup env); tampering with the Mac's only copy of the keys | Damage *within* ~/ai-projects — commit often; the VM can still READ the key file (the gateway must) |
+| 0 | Scoped virtiofs mounts: the VM sees only `~/ai-projects` (writable) and `~/.config/ai-sandbox-projects` (read-only) | Any access to `~/.ssh`, `~/.aws`, `~/.ai-secrets`, browser profiles, the rest of the Mac filesystem; agents in `/workspace` tampering with `.sandbox.env`/`.ai.env` (resource caps, ports, startup env) | Damage *within* ~/ai-projects — commit often |
 | 1 | sysbox user namespace: sandbox root = unprivileged UID on the VM; no `privileged:true` anywhere | VM takeover from a sandbox; one sandbox touching another's processes/sockets | Resource abuse (handled by wall 3) |
 | 2 | Private inner dockerd per sandbox | `docker system prune` etc. hitting other projects; sibling-container port collisions | Anything happening *inside* its own docker |
 | 3 | Per-sandbox cgroup ceilings (`cpus`, `mem_limit`, `pids_limit`) | One agent starving the shared VM pool; fork bombs | Slow, legal-but-heavy builds |
@@ -52,11 +52,12 @@ Properties (for gateway-routed providers):
   dummies. Real keys transit only the VM's root namespace.
 - The gateway **default-denies** (403) anything not on a provider route —
   a misconfigured CLI fails loudly instead of quietly bypassing.
-- Real keys exist in exactly two places: the Mac's
-  `~/.ai-secrets/ai-gateway.env` (0600, outside any repo, shared into the
-  VM **read-only**) and the VM's root-only copy. Neither is bind-mounted
-  into any sandbox — sandboxes see only their `~/ai-projects/<project>`
-  subdirectory, never the secrets share.
+- Real keys exist on disk ONLY on the Mac at
+  `~/.ai-secrets/ai-gateway.env` (`0600`, outside any repo and never
+  mounted into the VM). `just vm-up` and `just seed-secrets` stream them
+  over SSH into RAM-only tmpfs (`/run/ai-gateway/secrets.env`, `0600`
+  `root:root`) inside the VM. Neither is bind-mounted into any sandbox —
+  sandboxes see only their `~/ai-projects/<project>` subdirectory.
 - OpenCode Go's protocol/model routing happens inside the TUI and Console,
   not in Caddy. One route covers Chat Completions, Responses, Anthropic
   Messages and Gemini; there is no per-model gateway surface to keep in

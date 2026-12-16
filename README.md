@@ -6,10 +6,10 @@ agents run wild without touching anything that matters.
 
 ```
 ┌─ macOS (Apple Silicon) ──────────────────────────────────────────────┐
-│  ~/ai-projects/<proj>            ~/.ai-secrets/  (0600)              │
-│      │ source of truth                 │ real API keys (only copy)  │
-│      │ virtiofs (writable)             │ ro share → VM at boot     │
-│  ┌───▼──────────────────────────────────▼───────────────────────┐   │
+│  ~/ai-projects/<proj>   ~/.config/ai-sandbox-projects/  ~/.ai-secrets│
+│      │ source of truth       │ .sandbox.env / .ai.env     │ real keys│
+│      │ virtiofs (writable)   │ ro share → VM              │ SSH→RAM  │
+│  ┌───▼───────────────────────▼────────────────────────────▼─────┐   │
 │  │ Lima VM "ai-box"  (vz, Ubuntu 24.04, appliance)              │   │
 │  │   outer dockerd ── registry mirror :5000 ── gateway :4000    │   │
 │  │        │ runtime: sysbox-runc (rootless user-ns)             │   │

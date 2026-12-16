@@ -1,5 +1,5 @@
 # Never commit real secrets. The gateway secrets file is expected OUTSIDE the
-# repo (~/.ai-secrets/, shared READ-ONLY into the VM at /mnt/secrets), but
+# repo (~/.ai-secrets/ai-gateway.env, streamed into VM RAM at boot), but
 # belt-and-braces if someone moves it in:
 .secrets/
 *.env

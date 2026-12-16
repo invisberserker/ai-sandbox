@@ -88,11 +88,13 @@ just seed-secrets
 ```
 
 For gateway-routed providers, the keys now exist in exactly one file on
-the Mac — outside `~/ai-projects`, shared into the VM **read-only**
-(`/mnt/secrets`), so even a compromised VM cannot tamper with your only
-copy — plus one root-only file on the VM. Sandboxes never see either.
-Direct BYOK keys (OpenCode third-party providers) are the explicit
-exception.
+the Mac — outside `~/ai-projects` and never mounted into the VM.
+`just vm-up` and `just seed-secrets` stream them into RAM-only tmpfs
+(`/run/ai-gateway/secrets.env`, `0600` `root:root`) inside the VM. If
+the VM is ever started outside `just vm-up`, keys stay absent in RAM
+(provider requests fail loudly with 401) until `just seed-secrets` runs.
+Sandboxes never see any real key file. Direct BYOK keys (OpenCode
+third-party providers) are the explicit exception.
 
 After editing gateway *routes* (not keys), run `just gateway-reload` to
 copy the repo Caddyfile to the VM, validate it, and restart the gateway.

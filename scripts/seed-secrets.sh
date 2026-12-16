@@ -1,62 +1,63 @@
 #!/usr/bin/env bash
 # =============================================================================
-# seed-secrets.sh — install real API keys onto the VM's gateway (idempotent)
+# seed-secrets.sh — install real API keys into VM RAM tmpfs (idempotent)
 # =============================================================================
-# Runs (a) automatically during VM provisioning / rebuilds, and (b) manually
-# via `just seed-secrets` after you edit the source file on the Mac:
+# Runs as root INSIDE the VM (`just seed-secrets` pipes
+# ~/.ai-secrets/ai-gateway.env over SSH on stdin — there is no /mnt/secrets
+# virtiofs mount and no on-disk copy inside the VM):
 #
 #     ~/.ai-secrets/ai-gateway.env     (on the Mac, 0600, outside any repo)
-#          → shared READ-ONLY into the VM as /mnt/secrets →
-#          → copied to → /etc/ai-gateway/secrets.env  (on the VM, root:root 0600)
+#          ── stdin over limactl shell ──►
+#     /run/ai-gateway/secrets.env      (VM RAM-only tmpfs, root:root 0600)
 #
-# Why the indirection: the Mac-side file survives `just vm-rebuild` (and is
-# the only copy you back up); the VM copy is disposable. The read-only share
-# means a compromised VM can read the keys (the gateway must) but can never
-# tamper with the Mac's only copy. Sandboxes can never see either file —
-# they only reach the gateway's HTTP port, and per-project bind mounts
-# expose project subdirectories only.
-#
-# Runs as root INSIDE the VM.
+# Only `REAL_<NAME>=...` assignments, `#` comments, and blank lines are
+# accepted; anything else is rejected loudly before replacing the live file.
+# Legacy /etc/ai-gateway/secrets.env (if present) is removed.
 # =============================================================================
 set -euo pipefail
 
-SRC="/mnt/secrets/ai-gateway.env"
-DST="/etc/ai-gateway/secrets.env"
+DST="/run/ai-gateway/secrets.env"
+LEGACY="/etc/ai-gateway/secrets.env"
 
-install -d -m 0750 /etc/ai-gateway
+install -d -m 0700 /run/ai-gateway
+rm -f "$LEGACY"
 
-if [ ! -f "$SRC" ]; then
-    # First boot before the user created the secrets file: write a commented
-    # placeholder so the gateway starts. Routes inject EMPTY keys until real
-    # ones are seeded — provider requests fail fast with 401, which is the
-    # correct loud behavior for a missing key, not a leak.
-    if [ ! -f "$DST" ]; then
-        cat > "$DST" <<'EOF'
-# Placeholder — see ~/ai-projects/ai-sandbox/secrets/ai-gateway.env.example
-# Create ~/.ai-secrets/ai-gateway.env on the Mac with real keys,
-# then run: just seed-secrets
-EOF
-        chmod 0600 "$DST"
-    fi
-    echo "[seed-secrets] no source file at $SRC — placeholder in place" >&2
-    exit 0
-fi
+tmp="$(mktemp /run/ai-gateway/secrets.env.XXXXXX)"
+trap 'rm -f "$tmp"' EXIT
 
-# Sanity: refuse a world-readable source (it lives on a shared folder).
-PERM="$(stat -c '%a' "$SRC")"
-if [ "$PERM" != "600" ]; then
-    echo "[seed-secrets] WARNING: $SRC is mode $PERM (wanted 600) — copying with 0600; run 'chmod 600' on the Mac side" >&2
-fi
+lineno=0
+count=0
+while IFS= read -r line || [ -n "$line" ]; do
+    lineno=$((lineno + 1))
+    # Strip optional trailing CR from CRLF editors.
+    line="${line%$'\r'}"
+    case "$line" in
+        ''|'#'*)
+            printf '%s\n' "$line" >> "$tmp"
+            ;;
+        *)
+            if [[ "$line" =~ ^REAL_[A-Z0-9_]+= ]]; then
+                printf '%s\n' "$line" >> "$tmp"
+                count=$((count + 1))
+            else
+                echo "[seed-secrets] ERROR: rejected unexpected line $lineno (only REAL_*= assignments, comments, and blank lines allowed)" >&2
+                exit 1
+            fi
+            ;;
+    esac
+done
 
-install -m 0600 -o root -g root "$SRC" "$DST"
+install -m 0600 -o root -g root "$tmp" "$DST"
+rm -f "$tmp"
 
-# Restart the gateway so Caddy re-reads its environment. Tolerate a not-yet-
-# installed unit (provisioning ordering) — provisioning restarts it anyway.
 RESTARTED=""
-if systemctl list-unit-files 2>/dev/null | grep -q '^ai-gateway.service'; then
+if systemctl cat ai-gateway.service >/dev/null 2>&1; then
     systemctl restart ai-gateway
     RESTARTED="; gateway restarted"
 fi
 
-COUNT="$(grep -c '^REAL_[A-Z_]*=' "$DST" || true)"
-echo "[seed-secrets] installed ${COUNT} real key(s)${RESTARTED}"
+if [ "$count" -eq 0 ]; then
+    echo "[seed-secrets] WARNING: no REAL_* keys provided — gateway routes will return 401 until seeded${RESTARTED}" >&2
+else
+    echo "[seed-secrets] installed ${count} real key(s) in RAM (${DST})${RESTARTED}"
+fi

@@ -7,7 +7,7 @@ forwards the rest of the path to one fixed upstream, and replaces the dummy
 translate OpenAI/Anthropic/Gemini payloads.
 
 For gateway-routed providers, all keys inside sandboxes are format-valid
-dummies. Real keys live only in `/etc/ai-gateway/secrets.env` on the VM,
+dummies. Real keys live on disk only on the Mac (`~/.ai-secrets/ai-gateway.env`) and in VM RAM (`/run/ai-gateway/secrets.env`),
 seeded from `~/.ai-secrets/ai-gateway.env` on the Mac (shared read-only
 into the VM). Direct BYOK (see below) is the explicit exception: those
 real keys live in the sandbox.

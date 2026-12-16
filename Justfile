@@ -181,7 +181,7 @@ vm-up name=vm_name:
     [[ "$vm" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "invalid VM name '$vm'" >&2; exit 1; }
     command -v limactl >/dev/null 2>&1 || { echo "lima missing: brew install lima" >&2; exit 1; }
     # Lima mounts must exist on the Mac before start.
-    mkdir -p ~/ai-projects ~/.config/ai-sandbox-projects ~/.ai-secrets
+    mkdir -p ~/ai-projects ~/.config/ai-sandbox-projects
     chmod 700 ~/.config/ai-sandbox-projects
     # .lima.env (optional, gitignored): creation-time lima overrides, one
     # limactl --set per `path=value` line. Creation only — see .lima.env.example.
@@ -190,14 +190,15 @@ vm-up name=vm_name:
     if limactl list -q 2>/dev/null | grep -q "^${vm}$"; then exists=1; fi
     if [ "$exists" = 1 ]; then
         vm_dir="$(limactl list "$vm" --format '{{"{{"}}.Dir{{"}}"}}' 2>/dev/null || true)"
-        if [ -n "$vm_dir" ] && [ -f "$vm_dir/lima.yaml" ] && ! grep -q '/mnt/sandbox-cfg' "$vm_dir/lima.yaml"; then
-            echo "VM '$vm' predates the read-only config mount (~/.config/ai-sandbox-projects -> /mnt/sandbox-cfg)."
-            read -r -p "VM '$vm' predates the config mount; apply it? This restarts the VM and stops running sandboxes. [y/N] " a
+        if [ -n "$vm_dir" ] && [ -f "$vm_dir/lima.yaml" ] \
+           && { ! grep -q '/mnt/sandbox-cfg' "$vm_dir/lima.yaml" || grep -q '/mnt/secrets' "$vm_dir/lima.yaml"; }; then
+            echo "VM '$vm' mounts need updating (mount ~/.config/ai-sandbox-projects ro; drop /mnt/secrets)."
+            read -r -p "Apply updated mounts to VM '$vm'? This restarts the VM and stops running sandboxes. [y/N] " a
             [ "$a" = "y" ] || exit 1
             if [ "$(limactl list "$vm" --format '{{"{{"}}.Status{{"}}"}}' 2>/dev/null || true)" = "Running" ]; then
                 limactl stop "$vm"
             fi
-            limactl edit "$vm" --set '.mounts = [{"location":"~/ai-projects","mountPoint":"/mnt/projects","writable":true},{"location":"~/.config/ai-sandbox-projects","mountPoint":"/mnt/sandbox-cfg","writable":false},{"location":"~/.ai-secrets","mountPoint":"/mnt/secrets","writable":false}]'
+            limactl edit "$vm" --set '.mounts = [{"location":"~/ai-projects","mountPoint":"/mnt/projects","writable":true},{"location":"~/.config/ai-sandbox-projects","mountPoint":"/mnt/sandbox-cfg","writable":false}]'
         fi
     fi
     set --
@@ -238,6 +239,8 @@ vm-up name=vm_name:
     # the ssh master and verify like a fresh session sees it.
     limactl shell --reconnect "$vm" -- bash -lc 'id -nG | grep -qw docker && echo "confirmed: new sessions see the docker group"' \
       || { echo "the group is set but a fresh session does not see it — try: limactl shell --reconnect $vm" >&2; exit 1; }
+    # Seed real API keys into RAM tmpfs (/run/ai-gateway/secrets.env) on every boot.
+    just -f {{justfile()}} seed-secrets "$vm"
     if [ "$vm" = "{{vm_name}}" ]; then
         echo "VM '$vm' up. Next: just build && just verify"
     else
@@ -1030,14 +1033,24 @@ unexpose name spec="" vm=vm_name:
 
 # ─── secrets / gateway ────────────────────────────────────────────────────────
 
-# seed-secrets [VM] — install ~/.ai-secrets/ai-gateway.env on the VM and restart the gateway.
+# seed-secrets [VM] — stream ~/.ai-secrets/ai-gateway.env into VM RAM (/run) and restart the gateway.
 [group('secrets')]
 seed-secrets name=vm_name:
     #!/bin/bash
     set -euo pipefail
     vm="{{name}}"
     [[ "$vm" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "invalid VM name '$vm'" >&2; exit 1; }
-    limactl shell "$vm" -- sudo bash "{{repo_in_vm}}/scripts/seed-secrets.sh"
+    SRC="$HOME/.ai-secrets/ai-gateway.env"
+    if [ ! -f "$SRC" ]; then
+        echo "[seed-secrets] no $SRC — seeding empty RAM secrets (gateway routes will return 401 until created)" >&2
+        limactl shell "$vm" -- sudo bash "{{repo_in_vm}}/scripts/seed-secrets.sh" < /dev/null
+        exit 0
+    fi
+    perm="$(stat -f '%Lp' "$SRC" 2>/dev/null || true)"
+    if [ "$perm" != "600" ]; then
+        echo "[seed-secrets] WARNING: $SRC is mode ${perm:-unknown} (wanted 600) — run: chmod 600 ~/.ai-secrets/ai-gateway.env" >&2
+    fi
+    limactl shell "$vm" -- sudo bash "{{repo_in_vm}}/scripts/seed-secrets.sh" < "$SRC"
 
 # gateway-reload [NAME] — copy Caddyfile to VM, validate, restart gateway.
 [group('secrets')]
