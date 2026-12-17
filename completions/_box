@@ -20,7 +20,7 @@ _box_projects_flavored() {
     local d base
     for d in "$root"/*(/N); do
         base="${d:t}"
-        items+=("$base" "${base}-dsh" "${base}-ch" "${base}-pi" "${base}-clean")
+        items+=("$base" "${base}-oc" "${base}-dsh" "${base}-ch" "${base}-pi" "${base}-clean")
     done
     _describe -t project-flavors 'project[-flavor]' items
 }
@@ -37,6 +37,7 @@ _box_snapshots() {
     local proj="$1"
     local base="$proj"
     case "$base" in
+        *-oc)    base="${base%-oc}" ;;
         *-dsh)   base="${base%-dsh}" ;;
         *-ch)    base="${base%-ch}" ;;
         *-pi)    base="${base%-pi}" ;;
@@ -58,6 +59,7 @@ _box_shared_items() {
     local proj="$1"
     local base="$proj"
     case "$base" in
+        *-oc)    base="${base%-oc}" ;;
         *-dsh)   base="${base%-dsh}" ;;
         *-ch)    base="${base%-ch}" ;;
         *-pi)    base="${base%-pi}" ;;

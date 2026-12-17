@@ -263,7 +263,7 @@ scoped SSH key:
    ```
 4. **Restart the sandbox and use an SSH remote:**
    ```bash
-   box clean <proj> && box up <proj>
+   box clean <proj>-<flavor> && box up <proj>-<flavor>
    ```
    Inside the sandbox, verify:
    ```bash
@@ -276,7 +276,7 @@ with zero push risk, register the Deploy key with **Allow write access**
 unchecked and keep `SANDBOX_ALLOW_GIT_PUSH=0`.)*
 
 Two caveats. `.sandbox.env` and `.ai.env` are read at container start —
-always restart an `up` sandbox (`box clean <proj> && box up <proj>`)
+always restart an `up` sandbox (`box clean <proj>-<flavor> && box up <proj>-<flavor>`)
 after editing them (`box shell` picks them up on the next run). And
 GitHub-side branch protection rejects direct pushes to protected
 branches — allow them for this flow, or have the agent work on feature

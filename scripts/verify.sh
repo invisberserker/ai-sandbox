@@ -419,12 +419,12 @@ else
   SMOKE_MASK_ARGS=()
   [ -n "$SMOKE_MASK_FILE" ] && SMOKE_MASK_ARGS=(-f "$SMOKE_MASK_FILE")
 
-  SANDBOX_IMAGE=ai-opencode:latest SANDBOX_CFG_DIR="$SMOKE_CFG" COMPOSE_PROJECT_NAME="$SMOKE" WEBUI_PORT=4080 \
+  SANDBOX_IMAGE=ai-opencode:latest SANDBOX_CFG_DIR="$SMOKE_CFG" COMPOSE_PROJECT_NAME="$SMOKE-oc" WEBUI_PORT=4080 \
     docker compose --env-file "$SMOKE_CFG/.sandbox.env" \
     -f "$REPO_DIR/sandbox/compose.sandbox.yaml" -f "$REPO_DIR/sandbox/compose.ports.yaml" "${SMOKE_MASK_ARGS[@]}" \
-    --project-directory "$SMOKE_DIR" --project-name "$SMOKE" up -d >/dev/null 2>&1 \
-    && ok "conc: opencode sandbox boots (project $SMOKE)" \
-    || bad "conc: opencode sandbox boots (project $SMOKE)"
+    --project-directory "$SMOKE_DIR" --project-name "$SMOKE-oc" up -d >/dev/null 2>&1 \
+    && ok "conc: opencode sandbox boots (project $SMOKE-oc)" \
+    || bad "conc: opencode sandbox boots (project $SMOKE-oc)"
 
   SANDBOX_IMAGE=ai-deepseek:latest SANDBOX_CFG_DIR="$SMOKE_CFG" COMPOSE_PROJECT_NAME="$SMOKE-dsh" WEBUI_PORT=4080 \
     docker compose --env-file "$SMOKE_CFG/.sandbox.env" \
@@ -465,7 +465,7 @@ else
     && ok "conc: pi sandbox boots alongside (project $SMOKE-pi)" \
     || bad "conc: pi sandbox boots alongside (project $SMOKE-pi)"
 
-  if docker ps --filter name="^${SMOKE}-agent-1$" --filter status=running -q | grep -q . \
+  if docker ps --filter name="^${SMOKE}-oc-agent-1$" --filter status=running -q | grep -q . \
      && docker ps --filter name="^${SMOKE}-dsh-agent-1$" --filter status=running -q | grep -q . \
      && docker ps --filter name="^${SMOKE}-ch-agent-1$" --filter status=running -q | grep -q . \
      && docker ps --filter name="^${SMOKE}-pi-agent-1$" --filter status=running -q | grep -q . \
@@ -475,7 +475,7 @@ else
     bad "conc: all five service containers running side by side"
   fi
 
-  if docker volume ls --format '{{.Name}}' | grep -q "^${SMOKE}_inner-docker-data$" \
+  if docker volume ls --format '{{.Name}}' | grep -q "^${SMOKE}-oc_inner-docker-data$" \
      && docker volume ls --format '{{.Name}}' | grep -q "^${SMOKE}-dsh_inner-docker-data$" \
      && docker volume ls --format '{{.Name}}' | grep -q "^${SMOKE}-dsh_dsh-home$" \
      && docker volume ls --format '{{.Name}}' | grep -q "^${SMOKE}-ch_inner-docker-data$" \
@@ -568,7 +568,7 @@ else
   # own PORT_BASE publish already; that refusal gets its own assertion
   # right after (host-docker collision semantics, by design).
   RPORT=3611
-  cid="$(docker ps -q --filter name="^${SMOKE}-agent-1$" | head -1)"
+  cid="$(docker ps -q --filter name="^${SMOKE}-oc-agent-1$" | head -1)"
   if [ -n "$cid" ]; then
     if [ "$(docker exec "$cid" cat /mnt/shared-ro/hello.txt 2>/dev/null || true)" = "shared-smoke-ok" ] \
        && ! docker exec "$cid" sh -c 'echo nope > /mnt/shared-ro/nope' >/dev/null 2>&1; then
@@ -594,30 +594,30 @@ else
     fi
     docker exec -d "$cid" python3 -m http.server $RPORT >/dev/null 2>&1
     sleep 1
-    docker rm -f "${SMOKE}-expose-$RPORT" >/dev/null 2>&1 || true
-    if docker run -d --rm --name "${SMOKE}-expose-$RPORT" \
-         --network "${SMOKE}_default" \
+    docker rm -f "${SMOKE}-oc-expose-$RPORT" >/dev/null 2>&1 || true
+    if docker run -d --rm --name "${SMOKE}-oc-expose-$RPORT" \
+         --network "${SMOKE}-oc_default" \
          -p 127.0.0.1:$RPORT:$RPORT \
-         --label ai-sandbox.relay="$SMOKE" --label ai-sandbox.target=agent:$RPORT \
+         --label ai-sandbox.relay="${SMOKE}-oc" --label ai-sandbox.target=agent:$RPORT \
          alpine/socat tcp-listen:$RPORT,fork,reuseaddr tcp:agent:$RPORT >/dev/null 2>&1; then
       if curl -sf --max-time 8 "http://127.0.0.1:$RPORT/" >/dev/null 2>&1; then
         ok "conc: expose relay serves loopback via service-name DNS"
       else
         bad "conc: expose relay answered (curl through socat + agent DNS)"
       fi
-      docker rm -f "${SMOKE}-expose-$RPORT" >/dev/null 2>&1 || true
+      docker rm -f "${SMOKE}-oc-expose-$RPORT" >/dev/null 2>&1 || true
     else
       bad "conc: expose relay started (alpine/socat via the mirror?)"
     fi
     # The designed conflict: a relay claiming a port the window already
     # holds must fail loudly — never a silent remap.
-    docker rm -f "${SMOKE}-expose-conflict" >/dev/null 2>&1 || true
-    if docker run -d --rm --name "${SMOKE}-expose-conflict" \
-         --network "${SMOKE}_default" \
+    docker rm -f "${SMOKE}-oc-expose-conflict" >/dev/null 2>&1 || true
+    if docker run -d --rm --name "${SMOKE}-oc-expose-conflict" \
+         --network "${SMOKE}-oc_default" \
          -p 127.0.0.1:3531:3531 \
-         --label ai-sandbox.relay="$SMOKE" --label ai-sandbox.target=agent:3531 \
+         --label ai-sandbox.relay="${SMOKE}-oc" --label ai-sandbox.target=agent:3531 \
          alpine/socat tcp-listen:3531,fork,reuseaddr tcp:agent:3531 >/dev/null 2>&1; then
-      docker rm -f "${SMOKE}-expose-conflict" >/dev/null 2>&1 || true
+      docker rm -f "${SMOKE}-oc-expose-conflict" >/dev/null 2>&1 || true
       bad "conc: in-window relay claim NOT refused (3531 sits inside the 3530-3539 window)"
     else
       ok "conc: in-window relay claim refused loudly (port already allocated)"
@@ -665,11 +665,11 @@ else
 
   # sweep every smoke relay by label (name-agnostic — covers any variant a
   # killed run might have left), then every project down -v
-  relay_ids="$(docker ps -aq --filter label=ai-sandbox.relay="$SMOKE" 2>/dev/null)"
+  relay_ids="$(docker ps -aq --filter label=ai-sandbox.relay="${SMOKE}-oc" 2>/dev/null)"
   [ -n "$relay_ids" ] && docker rm -f $relay_ids >/dev/null 2>&1 || true
-  SANDBOX_IMAGE=ai-opencode:latest SANDBOX_CFG_DIR="$SMOKE_CFG" COMPOSE_PROJECT_NAME="$SMOKE" WEBUI_PORT=4080 docker compose --env-file "$SMOKE_CFG/.sandbox.env" \
+  SANDBOX_IMAGE=ai-opencode:latest SANDBOX_CFG_DIR="$SMOKE_CFG" COMPOSE_PROJECT_NAME="$SMOKE-oc" WEBUI_PORT=4080 docker compose --env-file "$SMOKE_CFG/.sandbox.env" \
     -f "$REPO_DIR/sandbox/compose.sandbox.yaml" -f "$REPO_DIR/sandbox/compose.ports.yaml" "${SMOKE_MASK_ARGS[@]}" \
-    --project-directory "$SMOKE_DIR" --project-name "$SMOKE" down -v >/dev/null 2>&1 || true
+    --project-directory "$SMOKE_DIR" --project-name "$SMOKE-oc" down -v >/dev/null 2>&1 || true
   SANDBOX_IMAGE=ai-deepseek:latest SANDBOX_CFG_DIR="$SMOKE_CFG" COMPOSE_PROJECT_NAME="$SMOKE-dsh" WEBUI_PORT=4080 docker compose --env-file "$SMOKE_CFG/.sandbox.env" \
     -f "$REPO_DIR/sandbox/compose.sandbox.yaml" -f "$REPO_DIR/sandbox/compose.ports.yaml" \
     -f "$REPO_DIR/sandbox/compose.dsh.yaml" -f "$REPO_DIR/sandbox/compose.dsh.ports.yaml" \

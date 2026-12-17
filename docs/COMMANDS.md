@@ -36,26 +36,37 @@ control repo lives outside `~/ai-projects` (recommended: `~/oss/ai-sandbox`).
 Every project requires a one-time `box new <name>` (creates
 `~/.config/ai-sandbox-projects/<name>/.sandbox.env` outside writable
 `/workspace`). Flavors are per-invocation suffixes sharing `~/ai-projects/<name>`
-as disjoint compose projects: bare `<name>` (OpenCode TUI), `-dsh` (DeepSeek
+as disjoint compose projects: `-oc` (OpenCode TUI), `-dsh` (DeepSeek
 Harness Web UI), `-ch` (OpenChamber Web UI), `-pi` (Pi TUI), `-clean`
 (agent-free whiteboard).
 
-**CWD inference:** Inside `~/ai-projects/<name>/…`, project verbs infer
-`<name>` automatically; you can also pass just a flavor suffix (`box up -dsh`,
-`box open -ch`, `box logs -dsh -f`), or `.` for `box audit .`. An explicit
-`<name>` overrides CWD; the live control repo is never inferred.
+**CWD inference & flavor resolution:** Inside `~/ai-projects/<name>/…`,
+project verbs infer `<name>` automatically; you can also pass just a flavor
+suffix (`box up -ch`, `box attach -oc`, `box logs -dsh -f`), or `.` for
+`box audit .`. An explicit `<name>` overrides CWD; the live control repo is
+never inferred. When no flavor suffix is given:
+- **`up` / `shell`** use `DEFAULT_FLAVOR` (per-project in `.sandbox.env` →
+  `$DEFAULT_FLAVOR` / `.just.env` → `oc`).
+- **`attach` / `logs` / `expose` / `unexpose`** (and `open` for `-dsh`/`-ch`)
+  **auto-select** if exactly one flavor is running, or list the running
+  targets if multiple are up.
+- **`clean`** auto-selects when a single flavor exists and is running, and
+  requires an explicit flavor suffix (`-oc`, `-dsh`, `-ch`, `-pi`, `-clean`)
+  whenever more than one flavor exists (or none is running).
+- **`purge`** always requires an explicit flavor suffix (`-oc`, `-dsh`,
+  `-ch`, `-pi`, `-clean`).
 
 | Command | What it does |
 | --- | --- |
-| `box ls [--stats] [vm]` | Tree of `~/ai-projects`: non-default posture badges (`[git-push ports:… tag:… no-oc no-ds hooks-rw unmasked]`), used flavors (`● up`, `◐ shell`, `○ stopped`), Web UI URLs, relays, shared items, legacy/stale configs. `--stats` adds live CPU/RAM, volume sizes, and VM disk in one roundtrip. |
+| `box ls [--stats] [vm]` | Tree of `~/ai-projects`: non-default posture badges (`[default:… git-push ports:… tag:… no-oc no-ds hooks-rw unmasked]`), used flavors (`● up`, `◐ shell`, `○ stopped`), Web UI URLs, relays, shared items, legacy/stale configs. `--stats` adds live CPU/RAM, volume sizes, and VM disk in one roundtrip. |
 | `box new <name>` | Scaffold `~/ai-projects/<name>` and `~/.config/ai-sandbox-projects/<name>/.sandbox.env` (migrates legacy in-workspace `.sandbox.env`/`.ai.env` and generates per-project phantom tokens). |
-| `box shell [name\|-flavor] [vm]` | One-off ephemeral container (removed at exit; volumes persist). Takes an auto APFS snapshot first (`SANDBOX_SNAPSHOT=0` opts out). Refused while any container of that flavor holds `inner-docker-data`. |
-| `box up [name\|-flavor] [vm]` | Start persistent background sandbox (live TUI, tmux, dev servers survive across days). Takes an auto APFS snapshot when starting fresh; syncs Caddy routes for `-dsh`/`-ch`. |
-| `box attach [name\|-flavor] [vm]` | Enter a bash shell inside a running sandbox; exiting leaves the sandbox running. |
+| `box shell [name\|-flavor] [vm]` | One-off ephemeral container (removed at exit; volumes persist). Uses `DEFAULT_FLAVOR` when flavor is omitted. Takes an auto APFS snapshot first (`SANDBOX_SNAPSHOT=0` opts out). Refused while any container of that flavor holds `inner-docker-data`. |
+| `box up [name\|-flavor] [vm]` | Start persistent background sandbox (live TUI, tmux, dev servers survive across days). Uses `DEFAULT_FLAVOR` when flavor is omitted; takes an auto APFS snapshot when starting fresh; syncs Caddy routes for `-dsh`/`-ch`. |
+| `box attach [name\|-flavor] [vm]` | Enter a bash shell inside a running sandbox; exiting leaves the sandbox running. Bare `<name>` or CWD auto-selects when one flavor is running. |
 | `box open [name\|-dsh\|-ch] [--print] [vm]` | Open the clean `.localhost` Web UI URL for `-dsh` or `-ch` in your macOS browser, and copy the `-dsh` first-auth `/?token=…` URL or `-ch` boot UI password via `pbcopy`. With bare `<name>` or CWD, auto-selects if one web flavor is running. |
-| `box logs [name\|-flavor] [vm] [-f]` | Print last 100 lines of a running (`up`) sandbox's log, or `-f`/`--follow` live. Refused on `shell` sessions whose log is the raw TUI escape stream ([FAQ](FAQ.md)). |
-| `box clean [name\|-flavor] [vm]` | Stop and remove containers, network, and expose relays for one flavor; volumes persist. |
-| `box purge [name\|-flavor] [vm]` | Prompts `y/N`, then deletes that flavor's volumes (`inner-docker-data`, caches, `dsh-home`/`pi-home`). Source on Mac untouched. |
+| `box logs [name\|-flavor] [vm] [-f]` | Print last 100 lines of a running (`up`) sandbox's log, or `-f`/`--follow` live (bare `<name>`/CWD auto-selects sole running flavor). Refused on `shell` sessions whose log is the raw TUI escape stream ([FAQ](FAQ.md)). |
+| `box clean [name\|-flavor] [vm]` | Stop and remove containers, network, and expose relays for one flavor; volumes persist. Bare `<name>`/CWD auto-selects when only one flavor exists and is running, and requires an explicit flavor when >1 flavor exists. |
+| `box purge <name-flavor\|-flavor> [vm]` | Prompts `y/N`, then deletes that explicit flavor's volumes (`inner-docker-data`, caches, `dsh-home`/`pi-home`). Refuses bare `<name>`/CWD and lists existing flavor volumes. Source on Mac untouched. |
 | `box share [name] [-r] [path] \| --clip` | Stage a host file, directory (`-r`), or macOS clipboard image (`--clip`) read-only at `/mnt/shared-ro` (live). `--clip` saves `clip-<ts>.png`, prunes to `SANDBOX_CLIP_KEEP` (default `5`), and copies the container path back to your clipboard. No path = list shared items. |
 | `box unshare [name] [item] \| --clip [--all] \| --all` | Remove one item, all items of a project, clipboard drops only (`--clip` / `--clip --all`), or every shared item across all projects (`--all`). |
 | `box snapshot [name] [label]` | Take an instant 0-byte APFS CoW checkpoint (`<ts>-<label>`, default `manual`) under `~/.ai-snapshots/<name>/`. Safe while running; never pruned by auto retention. |

@@ -111,7 +111,12 @@ posture_badges() { # <cfg_file> -> echoes compact badges if any non-default sett
     local -a b=()
     [ -f "$cf" ] || return 0
 
-    local gp ports pstart pend tag oc ds pgm mask
+    local gp ports pstart pend tag oc ds pgm mask df
+    df="$(env_value "$cf" DEFAULT_FLAVOR)"
+    if [ -n "${df:-}" ]; then
+        b+=("default:${df#-}")
+    fi
+
     gp="$(env_value "$cf" SANDBOX_ALLOW_GIT_PUSH)"
     [ "$gp" = "1" ] && b+=("git-push")
 
@@ -276,7 +281,7 @@ if [ "$vm_ok" = 1 ]; then
     while IFS= read -r d; do
         pname="${d##*/}"
         [ -f "$cfg_root/$pname/.sandbox.env" ] || continue
-        for f in "" "-dsh" "-ch" "-pi" "-clean"; do
+        for f in "-oc" "-dsh" "-ch" "-pi" "-clean"; do
             fname="${pname}${f}"
             if have "$volumes" "${fname}_inner-docker-data"; then
                 state_for "$fname"
@@ -350,9 +355,9 @@ while IFS= read -r d; do
     fi
 
     used=0
-    for f in "" "-dsh" "-ch" "-pi" "-clean"; do
+    for f in "-oc" "-dsh" "-ch" "-pi" "-clean"; do
         case "$f" in
-            "")       label="opencode" ;;
+            "-oc")    label="oc" ;;
             "-dsh")   label="dsh" ;;
             "-ch")    label="ch" ;;
             "-pi")    label="pi" ;;
@@ -364,7 +369,7 @@ while IFS= read -r d; do
 
         later=""
         case "$f" in
-            "")       for g in -dsh -ch -pi -clean; do if have "$volumes" "${name}${g}_inner-docker-data"; then later=1; fi; done ;;
+            "-oc")    for g in -dsh -ch -pi -clean; do if have "$volumes" "${name}${g}_inner-docker-data"; then later=1; fi; done ;;
             "-dsh")   for g in -ch -pi -clean; do if have "$volumes" "${name}${g}_inner-docker-data"; then later=1; fi; done ;;
             "-ch")    for g in -pi -clean; do if have "$volumes" "${name}${g}_inner-docker-data"; then later=1; fi; done ;;
             "-pi")    if have "$volumes" "${name}-clean_inner-docker-data"; then later=1; fi ;;

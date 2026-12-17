@@ -7,7 +7,7 @@
 #
 # Reads BOX_CALLER_PWD (fallback: $PWD) and AI_PROJECTS_DIR (default: ~/ai-projects).
 # - Empty arg: infers <base> when BOX_CALLER_PWD is inside AI_PROJECTS_DIR/<base>.
-# - Flavor suffix only (-dsh, -ch, -pi, -clean) with --allow-flavor: infers <base>
+# - Flavor suffix only (-oc, -dsh, -ch, -pi, -clean) with --allow-flavor: infers <base>
 #   and appends the suffix.
 # - Explicit arg: validates project[-flavor] syntax and prints it.
 # Never infers the live control repo (--repo-dir) from CWD.
@@ -116,7 +116,7 @@ fi
 
 if [ "$allow_flavor" = 1 ]; then
     case "$arg" in
-        -dsh|-ch|-pi|-clean)
+        -oc|-dsh|-ch|-pi|-clean)
             rc=0
             base="$(infer_from_cwd)" || rc=$?
             if [ "$rc" -eq 0 ]; then

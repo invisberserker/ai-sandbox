@@ -53,7 +53,7 @@ docker) — four carry an agent stack, one carries none:
 
 | Flavor | Suffix | Agent | Default provider (via gateway) |
 | --- | --- | --- | --- |
-| `ai-opencode` | — | OpenCode TUI | DeepSeek official (baked default); OpenCode Go available |
+| `ai-opencode` | `-oc` | OpenCode TUI | DeepSeek official (baked default); OpenCode Go available |
 | `ai-deepseek` | `-dsh` | DeepSeek Harness (dsh) web UI | DeepSeek official API; OpenCode Go available (catalog route) |
 | `ai-chamber` | `-ch` | OpenChamber web workspace (bundles the OpenCode engine) | DeepSeek official (same baked config as `ai-opencode`); OpenCode Go available |
 | `ai-pi` | `-pi` | Pi coding agent TUI | DeepSeek official (baked default); OpenCode Go available |
@@ -65,9 +65,11 @@ and telemetry disabled by posture (see [AGENT-CONFIG.md](docs/AGENT-CONFIG.md)
 for per-CLI wiring, third-party gateway routes, or direct BYOK).
 
 **Flavors are per-invocation, not per-project**: add a suffix to the
-project name — `box up proj-alpha` (OpenCode), `box up proj-alpha-dsh`
+project name — `box up proj-alpha-oc` (OpenCode), `box up proj-alpha-dsh`
 (DeepSeek Harness), `box up proj-alpha-ch` (OpenChamber), `box up
-proj-alpha-pi` (Pi), `box up proj-alpha-clean` (whiteboard). All share
+proj-alpha-pi` (Pi), `box up proj-alpha-clean` (whiteboard). Bare
+`box up proj-alpha` (or `box up` inside the repo) uses `DEFAULT_FLAVOR`
+(`.sandbox.env` → `$DEFAULT_FLAVOR` / `.just.env` → `oc`). All share
 `~/ai-projects/proj-alpha` as separate compose projects with disjoint
 containers, volumes, and networks, governed by one flavor-agnostic
 `~/.config/ai-sandbox-projects/proj-alpha/.sandbox.env`.
@@ -96,9 +98,9 @@ chmod 600 ~/.ai-secrets/ai-gateway.env
 $EDITOR ~/.ai-secrets/ai-gateway.env
 box seed-secrets
 
-# OpenCode TUI sandbox
+# OpenCode TUI sandbox (or `box up proj-alpha` using DEFAULT_FLAVOR, default `oc`)
 box new proj-alpha
-box up proj-alpha             # then re-enter any day: box attach proj-alpha
+box up proj-alpha-oc          # then re-enter any day: box attach proj-alpha (auto-selects)
 
 # DeepSeek Harness / OpenChamber web UIs — open directly with `box open`
 box up proj-alpha-dsh && box open proj-alpha-dsh
@@ -127,9 +129,9 @@ launches your Mac browser. The VM stays agent-less in all cases.
 | Task | Command |
 | --- | --- |
 | See projects, states & posture | `box ls [--stats]` (`--stats` adds CPU/RAM, volume sizes, VM disk) |
-| Start persistent sandbox | `box up [proj\|-flavor]` (`-dsh`, `-ch`, `-pi`, `-clean`, or bare) |
+| Start persistent sandbox | `box up [proj\|-flavor]` (`-oc`, `-dsh`, `-ch`, `-pi`, `-clean`, or `DEFAULT_FLAVOR`) |
 | Open `-dsh`/`-ch` Web UI in browser | `box open [proj\|-dsh\|-ch]` (opens URL & copies token URL / UI password) |
-| Attach to running sandbox | `box attach [proj\|-flavor]` |
+| Attach to running sandbox | `box attach [proj\|-flavor]` (bare `<proj>`/CWD auto-selects sole running flavor) |
 | One-off task in closed project | `box shell [proj\|-flavor]` (refused while that flavor is up) |
 | Take / diff / restore APFS snapshots | `box snapshot [proj] [label]` / `box rollback [proj] [--diff <snap> \| <snap> --path <rel>]` |
 | Share host file, dir, or clipboard image ro | `box share [proj] <file>` / `-r <dir>` / `--clip` (`/mnt/shared-ro`) |
@@ -144,7 +146,7 @@ launches your Mac browser. The VM stays agent-less in all cases.
 | Update gateway keys | `box seed-secrets` |
 | Apply gateway / Web UI proxy route edits | `box gateway-reload` |
 | Health check & sync Mac host copies | `box verify` / `box status [--sync]` |
-| Reset one flavor | `box clean <name>[-flavor]` (keep volumes) / `box purge <name>[-flavor]` (wipe) |
+| Reset one flavor | `box clean [name\|-flavor]` (explicit if >1 flavor) / `box purge <name>-flavor` (wipe) |
 | Allow agent git push (YOLO) | `SANDBOX_ALLOW_GIT_PUSH=1` in `.sandbox.env` + deploy key in `.ai.env` ([SECURITY.md](docs/SECURITY.md#yolo--agent-managed-git-push--merge-from-sandbox)) |
 | Rebuild the VM | `box vm-rebuild` |
 
@@ -193,6 +195,7 @@ scripts/gateway-tokens.sh        collect per-project phantom tokens on the Mac
 scripts/gateway-apply-tokens.sh  render /run/ai-gateway/tokens.caddy & reload Caddy gracefully
 scripts/webui-sync.sh    bootstrap ai-webui.service & sync -dsh/-ch routes to Caddy
 scripts/resolve-project.sh  CWD project/flavor resolver for `box` CLI verbs
+scripts/resolve-target.sh   DEFAULT_FLAVOR, live/clean auto-selection, and explicit-purge guard
 scripts/open.sh          one-click Web UI launcher (`box open`)
 scripts/ls.sh            project tree, posture badges, and `--stats` (`box ls`)
 scripts/status.sh        VM health, host-file drift/sync, Time Machine checks (`box status`)

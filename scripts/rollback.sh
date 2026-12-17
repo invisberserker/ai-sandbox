@@ -137,6 +137,7 @@ fi
 
 p="$(bash "$SCRIPT_DIR/resolve-project.sh" --repo-dir "$repo_dir" "$proj")"
 case "$p" in
+    *-oc)    base="${p%-oc}" ;;
     *-dsh)   base="${p%-dsh}" ;;
     *-ch)    base="${p%-ch}" ;;
     *-pi)    base="${p%-pi}" ;;
@@ -224,7 +225,7 @@ running_for_base() {
     fi
     limactl shell "$vm" -- bash -lc '
       b="$1"
-      for s in "" "-dsh" "-ch" "-pi" "-clean"; do
+      for s in "-oc" "-dsh" "-ch" "-pi" "-clean" ""; do
         docker ps --filter "label=com.docker.compose.project=${b}${s}" --filter status=running --format "{{.Names}}"
       done
     ' _ "$base" 2>/dev/null || true

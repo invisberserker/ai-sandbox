@@ -111,7 +111,7 @@ situation.
 ## Image layering = update strategy
 
 Agent CLIs churn weekly; toolchains monthly; OS bases ~never. The stack
-ships five flavors — `ai-opencode` (bare name), `ai-deepseek` (`-dsh`),
+ships five flavors — `ai-opencode` (`-oc`), `ai-deepseek` (`-dsh`),
 `ai-chamber` (`-ch`), `ai-pi` (`-pi`), and `ai-whiteboard`
 (`-clean`) — with **identical toolchains** (node/typescript, rust,
 python, go); four carry one baked agent stack, whiteboard is a clean

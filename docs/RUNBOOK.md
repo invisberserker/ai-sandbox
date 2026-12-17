@@ -98,8 +98,8 @@ The entrypoint prints `[sandbox-init] ERROR ... Log tail:` — read it.
   `iptables-legacy` switch got lost in a custom build (Dockerfile, stage
   base). Legacy is required under user namespaces.
 - Stale `docker.pid` after a hard kill → entrypoint already cleans it;
-  if it recurs, the volume may hold older state: `box clean <p>` then
-  retry; escalate to `box purge <p>` (drops inner images).
+  if it recurs, the volume may hold older state: `box clean <p>-<flavor>` then
+  retry; escalate to `box purge <p>-<flavor>` (drops inner images).
 - **Corrupted inner image store** (`failed to read ... metadata.json`):
   two causes. A SIGKILLed dockerd on the persistent volume (exactly what
   the entrypoint's graceful shutdown prevents), or a second daemon on
@@ -444,7 +444,7 @@ du -sh /mnt/projects/*                              # source (should be small �
                                                     #  node_modules in the tree)
 ```
 
-Fixes: `box clean <stale-project>[-dsh|-ch|-pi|-clean]` (or `purge` if the
+Fixes: `box clean <stale-project>-<oc|dsh|ch|pi|clean>` (or `purge` if the
 project-flavor is dead), `docker image prune` on the VM. The build-cache
 redirect exists so
 `target/` and `node_modules` DON'T land in the Mac tree — if they do,
@@ -496,8 +496,8 @@ Reading a stuck boot (things the probe clock won't tell you):
 
 ## Escalation ladder (when something is deeply wedged)
 
-1. `box clean <p>[-dsh|-ch|-pi|-clean]` → retry `shell`
-2. `box purge <p>[-dsh|-ch|-pi|-clean]` → retry (drops inner images/caches/agent
+1. `box clean <p>-<oc|dsh|ch|pi|clean>` → retry `shell`
+2. `box purge <p>-<oc|dsh|ch|pi|clean>` → retry (drops inner images/caches/agent
    state; the -dsh form also drops dsh-home, the -pi form pi-home)
 3. fallback runtime profile (see above) for *that project*
 4. `box vm-rebuild`

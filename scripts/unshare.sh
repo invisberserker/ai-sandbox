@@ -65,6 +65,7 @@ CFG_ROOT="${AI_SANDBOX_CFG_ROOT:-$HOME/.config/ai-sandbox-projects}"
 
 strip_flavor() {
     case "$1" in
+        *-oc)    printf '%s\n' "${1%-oc}" ;;
         *-dsh)   printf '%s\n' "${1%-dsh}" ;;
         *-ch)    printf '%s\n' "${1%-ch}" ;;
         *-pi)    printf '%s\n' "${1%-pi}" ;;

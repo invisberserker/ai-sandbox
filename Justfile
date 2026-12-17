@@ -3,17 +3,18 @@
 # Menu: `box --list`  |  Full reference: docs/COMMANDS.md
 #
 # Flavors (suffix on project name):
-#   <name> (opencode) | -dsh (deepseek web) | -ch (openchamber web) | -pi | -clean
+#   -oc (opencode) | -dsh (deepseek web) | -ch (openchamber web) | -pi | -clean
 # VM target: trailing arg, else $VM_NAME (shell / .just.env), else "ai-box".
 # =============================================================================
 
-# .just.env (optional, gitignored): a VM_NAME=… line here becomes the
-# ambient default. Shell env wins; a missing file is a no-op.
+# .just.env (optional, gitignored): VM_NAME=… and DEFAULT_FLAVOR=… here
+# become the ambient defaults. Shell env wins; a missing file is a no-op.
 set dotenv-path := ".just.env"
 
 # Name resolution: CLI arg → $VM_NAME (shell beats .just.env) → "ai-box".
-vm_name    := env_var_or_default("VM_NAME", "ai-box")
-webui_port := env_var_or_default("WEBUI_PORT", "4080")
+vm_name        := env_var_or_default("VM_NAME", "ai-box")
+default_flavor := env_var_or_default("DEFAULT_FLAVOR", "oc")
+webui_port     := env_var_or_default("WEBUI_PORT", "4080")
 repo_dir   := justfile_directory()
 repo_in_vm := env_var_or_default("AI_SANDBOX_REPO_IN_VM", "") # empty = auto-detect /mnt/ai-sandbox-repo -> /mnt/projects/ai-sandbox inside VM
 cfg_root   := env_var("HOME") / ".config/ai-sandbox-projects"
@@ -119,11 +120,15 @@ compose vm project *args:
     [[ "$vm" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "invalid VM name '$vm'" >&2; exit 1; }
     [[ "$p" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || { echo "invalid project name '$p'" >&2; exit 1; }
     case "$p" in
+      *-oc)    base="${p%-oc}";    flavor="opencode" ;;
       *-dsh)   base="${p%-dsh}";   flavor="deepseek" ;;
       *-ch)    base="${p%-ch}";    flavor="chamber" ;;
       *-pi)    base="${p%-pi}";    flavor="pi" ;;
       *-clean) base="${p%-clean}"; flavor="whiteboard" ;;
-      *)       base="$p";          flavor="opencode" ;;
+      *)
+        echo "internal error: compose expects a flavored target (<proj>-oc|-dsh|-ch|-pi|-clean), got '$p'" >&2
+        exit 1
+        ;;
     esac
     [[ "$base" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || { echo "invalid project name '$base'" >&2; exit 1; }
     just -f {{justfile()}} _guard_live_repo "$base"
@@ -433,7 +438,7 @@ new name:
         ''|*[!a-z0-9_-]*|[!a-z0-9]*)
             echo "project name '$p': start with a letter or digit; use lowercase letters, digits, - or _ (it is the compose project name)" >&2
             exit 1 ;;
-        *-dsh|*-ch|*-pi|*-clean)
+        *-oc|*-dsh|*-ch|*-pi|*-clean)
             suffix="${p##*-}"
             echo "project name '$p' ends in the reserved -$suffix flavor suffix — create the bare dir: box new ${p%-$suffix}, then: box up $p" >&2
             exit 1 ;;
@@ -480,11 +485,12 @@ new name:
     if [ "$(limactl list "{{vm_name}}" --format '{{"{{"}}.Status{{"}}"}}' 2>/dev/null || true)" = "Running" ]; then
         just -f {{justfile()}} _gateway_sync "{{vm_name}}"
     fi
-    echo "enter with:   box up $p          (OpenCode TUI; then: box attach $p)"
+    echo "enter with:   box up $p-oc       (OpenCode TUI; then: box attach $p-oc)"
     echo "web UI:       box up $p-dsh      (DeepSeek Harness; URL printed after start)"
     echo "web UI:       box up $p-ch       (OpenChamber, OpenCode engine; URL + password after start)"
     echo "agent TUI:    box up $p-pi       (Pi coding agent; run 'pi' inside)"
     echo "no agent:     box up $p-clean    (ai-whiteboard toolchains)"
+    echo "default:      box up $p          (uses DEFAULT_FLAVOR; currently: {{default_flavor}})"
 
 # Long agent sessions: `just up` + `just attach` + tmux inside.
 
@@ -494,9 +500,9 @@ shell name="" vm=vm_name:
     #!/bin/bash
     set -euo pipefail
     export BOX_CALLER_PWD="${BOX_CALLER_PWD:-{{invocation_directory()}}}"
-    p="$(bash "{{repo_dir}}/scripts/resolve-project.sh" --allow-flavor --repo-dir "{{repo_dir}}" "{{name}}")"
     vm="{{vm}}"
     [[ "$vm" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "invalid VM name '$vm'" >&2; exit 1; }
+    p="$(bash "{{repo_dir}}/scripts/resolve-target.sh" --mode start --vm "$vm" --repo-dir "{{repo_dir}}" --default-flavor "{{default_flavor}}" --verb shell "{{name}}")"
     running="$(just -f {{justfile()}} running_containers "$vm" "$p")"
     if [ -n "$running" ]; then
         if printf '%s' "$running" | grep -qx "$p-agent-1"; then
@@ -509,11 +515,11 @@ shell name="" vm=vm_name:
         exit 1
     fi
     case "$p" in
+      *-oc)    base="${p%-oc}" ;;
       *-dsh)   base="${p%-dsh}" ;;
       *-ch)    base="${p%-ch}" ;;
       *-pi)    base="${p%-pi}" ;;
       *-clean) base="${p%-clean}" ;;
-      *)       base="$p" ;;
     esac
     just -f {{justfile()}} _guard_live_repo "$base"
     just -f {{justfile()}} _snapshot "$base"
@@ -536,9 +542,9 @@ up name="" vm=vm_name:
     #!/bin/bash
     set -euo pipefail
     export BOX_CALLER_PWD="${BOX_CALLER_PWD:-{{invocation_directory()}}}"
-    p="$(bash "{{repo_dir}}/scripts/resolve-project.sh" --allow-flavor --repo-dir "{{repo_dir}}" "{{name}}")"
     vm="{{vm}}"
     [[ "$vm" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "invalid VM name '$vm'" >&2; exit 1; }
+    p="$(bash "{{repo_dir}}/scripts/resolve-target.sh" --mode start --vm "$vm" --repo-dir "{{repo_dir}}" --default-flavor "{{default_flavor}}" --verb up "{{name}}")"
     running="$(just -f {{justfile()}} running_containers "$vm" "$p")"
     strays="$(printf '%s' "$running" | grep -vx "$p-agent-1" || true)"
     if [ -n "$strays" ]; then
@@ -548,11 +554,11 @@ up name="" vm=vm_name:
         exit 1
     fi
     case "$p" in
+      *-oc)    base="${p%-oc}" ;;
       *-dsh)   base="${p%-dsh}" ;;
       *-ch)    base="${p%-ch}" ;;
       *-pi)    base="${p%-pi}" ;;
       *-clean) base="${p%-clean}" ;;
-      *)       base="$p" ;;
     esac
     just -f {{justfile()}} _guard_live_repo "$base"
     if ! printf '%s\n' "$running" | grep -qxF -- "$p-agent-1"; then
@@ -579,9 +585,9 @@ attach name="" vm=vm_name:
     #!/bin/bash
     set -euo pipefail
     export BOX_CALLER_PWD="${BOX_CALLER_PWD:-{{invocation_directory()}}}"
-    p="$(bash "{{repo_dir}}/scripts/resolve-project.sh" --allow-flavor --repo-dir "{{repo_dir}}" "{{name}}")"
     vm="{{vm}}"
     [[ "$vm" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "invalid VM name '$vm'" >&2; exit 1; }
+    p="$(bash "{{repo_dir}}/scripts/resolve-target.sh" --mode live --vm "$vm" --repo-dir "{{repo_dir}}" --default-flavor "{{default_flavor}}" --verb attach "{{name}}")"
     just -f {{justfile()}} compose "$vm" "$p" exec agent bash
 
 # The dsh and chamber web launchers print their URL/token/password here on
@@ -602,8 +608,8 @@ logs name="" first="" second="":
     # `first`/`second` carry [VM] and [-f] in either order (just has no flags).
     vm="{{vm_name}}"
     follow=""
+    raw_target=""
     if [ "$raw_name" = "-f" ] || [ "$raw_name" = "--follow" ]; then
-        p="$(bash "{{repo_dir}}/scripts/resolve-project.sh" --allow-flavor --repo-dir "{{repo_dir}}")"
         follow="$raw_name"
         if [ -n "$raw_first" ]; then vm="$raw_first"; fi
         if [ -n "$raw_second" ]; then
@@ -611,7 +617,7 @@ logs name="" first="" second="":
             exit 1
         fi
     else
-        p="$(bash "{{repo_dir}}/scripts/resolve-project.sh" --allow-flavor --repo-dir "{{repo_dir}}" "$raw_name")"
+        raw_target="$raw_name"
         case "$raw_first" in
             "")
                 ;;
@@ -634,6 +640,7 @@ logs name="" first="" second="":
         ""|-f|--follow) ;;
         *) echo "unknown flag '$follow' — want -f (or --follow) to stream, or nothing to print and exit" >&2; exit 1 ;;
     esac
+    p="$(bash "{{repo_dir}}/scripts/resolve-target.sh" --mode live --vm "$vm" --repo-dir "{{repo_dir}}" --default-flavor "{{default_flavor}}" --verb logs "$raw_target")"
     running="$(just -f {{justfile()}} running_containers "$vm" "$p")"
     if ! printf '%s' "$running" | grep -qx "$p-agent-1"; then
         echo "no running sandbox '$p' — if you are in a box shell session, its log is the raw TUI escape stream (terminal-flooding; see docs/FAQ.md)" >&2
@@ -660,20 +667,20 @@ clean name="" vm=vm_name:
     #!/bin/bash
     set -euo pipefail
     export BOX_CALLER_PWD="${BOX_CALLER_PWD:-{{invocation_directory()}}}"
-    p="$(bash "{{repo_dir}}/scripts/resolve-project.sh" --allow-flavor --repo-dir "{{repo_dir}}" "{{name}}")"
     vm="{{vm}}"
     [[ "$vm" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "invalid VM name '$vm'" >&2; exit 1; }
+    p="$(bash "{{repo_dir}}/scripts/resolve-target.sh" --mode clean --vm "$vm" --repo-dir "{{repo_dir}}" --default-flavor "{{default_flavor}}" --verb clean "{{name}}")"
     just -f {{justfile()}} sweep_relays "$vm" "$p"
     just -f {{justfile()}} compose "$vm" "$p" down
     case "$p" in
       *-dsh|*-ch) just -f {{justfile()}} _webui_sync "$vm" ;;
     esac
     case "$p" in
+      *-oc)    base="${p%-oc}" ;;
       *-dsh)   base="${p%-dsh}" ;;
       *-ch)    base="${p%-ch}" ;;
       *-pi)    base="${p%-pi}" ;;
       *-clean) base="${p%-clean}" ;;
-      *)       base="$p" ;;
     esac
     if [ -n "$(find "{{cfg_root}}/$base/shared" -mindepth 1 -maxdepth 1 ! -name '.*' 2>/dev/null | head -1 || true)" ]; then
         echo "note: shared files remain in /mnt/shared-ro for '$base' — clear with: box unshare $base"
@@ -685,9 +692,9 @@ purge name="" vm=vm_name:
     #!/bin/bash
     set -euo pipefail
     export BOX_CALLER_PWD="${BOX_CALLER_PWD:-{{invocation_directory()}}}"
-    p="$(bash "{{repo_dir}}/scripts/resolve-project.sh" --allow-flavor --repo-dir "{{repo_dir}}" "{{name}}")"
     vm="{{vm}}"
     [[ "$vm" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "invalid VM name '$vm'" >&2; exit 1; }
+    p="$(bash "{{repo_dir}}/scripts/resolve-target.sh" --mode explicit-purge --vm "$vm" --repo-dir "{{repo_dir}}" --default-flavor "{{default_flavor}}" --verb purge "{{name}}")"
     read -r -p "wipe volumes for '$p' (inner images, caches, agent state)? [y/N] " a
     [ "$a" = "y" ] || exit 0
     just -f {{justfile()}} sweep_relays "$vm" "$p"
@@ -696,11 +703,11 @@ purge name="" vm=vm_name:
       *-dsh|*-ch) just -f {{justfile()}} _webui_sync "$vm" ;;
     esac
     case "$p" in
+      *-oc)    base="${p%-oc}" ;;
       *-dsh)   base="${p%-dsh}" ;;
       *-ch)    base="${p%-ch}" ;;
       *-pi)    base="${p%-pi}" ;;
       *-clean) base="${p%-clean}" ;;
-      *)       base="$p" ;;
     esac
     if [ -n "$(find "{{cfg_root}}/$base/shared" -mindepth 1 -maxdepth 1 ! -name '.*' 2>/dev/null | head -1 || true)" ]; then
         echo "note: shared files remain in /mnt/shared-ro for '$base' — clear with: box unshare $base"
@@ -745,8 +752,8 @@ activate vm=vm_name:
     just -f {{justfile()}} new "$name"
     cp "{{repo_dir}}/scripts/go-keepalive.sh" "$d/go-keepalive.sh"
     rc=0
-    just -f {{justfile()}} compose "$vm" "$name" run --rm -T agent bash /workspace/go-keepalive.sh || rc=$?
-    just -f {{justfile()}} compose "$vm" "$name" down -v || true
+    just -f {{justfile()}} compose "$vm" "${name}-oc" run --rm -T agent bash /workspace/go-keepalive.sh || rc=$?
+    just -f {{justfile()}} compose "$vm" "${name}-oc" down -v || true
     rm -rf "$d" "{{cfg_root}}/$name"
     just -f {{justfile()}} _gateway_sync "$vm"
     [ "$rc" -eq 0 ] || { echo "activation failed (hints above); burner '$name' swept anyway" >&2; exit "$rc"; }
@@ -772,10 +779,10 @@ expose name="" spec="" vm=vm_name:
             vm="$raw_spec"
         fi
         spec="$raw_name"
-        p="$(bash "{{repo_dir}}/scripts/resolve-project.sh" --allow-flavor --repo-dir "{{repo_dir}}")"
+        raw_target=""
     else
         spec="$raw_spec"
-        p="$(bash "{{repo_dir}}/scripts/resolve-project.sh" --allow-flavor --repo-dir "{{repo_dir}}" "$raw_name")"
+        raw_target="$raw_name"
     fi
     # With no port spec, the first optional slot is the VM name.
     case "$spec" in
@@ -789,6 +796,7 @@ expose name="" spec="" vm=vm_name:
             vm="$spec"; spec="" ;;
     esac
     [[ "$vm" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "invalid VM name '$vm'" >&2; exit 1; }
+    p="$(bash "{{repo_dir}}/scripts/resolve-target.sh" --mode live-any --vm "$vm" --repo-dir "{{repo_dir}}" --default-flavor "{{default_flavor}}" --verb expose "$raw_target")"
     if [ -z "$spec" ]; then
         # discovery: what is listening inside the sandbox + relay status
         limactl shell "$vm" -- bash -lc '
@@ -892,9 +900,9 @@ unexpose name="" spec="" vm=vm_name:
             vm="$spec"
         fi
         spec="$p"
-        p="$(bash "{{repo_dir}}/scripts/resolve-project.sh" --allow-flavor --repo-dir "{{repo_dir}}")"
+        raw_target=""
     else
-        p="$(bash "{{repo_dir}}/scripts/resolve-project.sh" --allow-flavor --repo-dir "{{repo_dir}}" "$p")"
+        raw_target="$p"
     fi
     # With no port spec, the first optional slot is the VM name.
     case "$spec" in
@@ -908,6 +916,7 @@ unexpose name="" spec="" vm=vm_name:
             vm="$spec"; spec="" ;;
     esac
     [[ "$vm" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "invalid VM name '$vm'" >&2; exit 1; }
+    p="$(bash "{{repo_dir}}/scripts/resolve-target.sh" --mode live-unexpose --vm "$vm" --repo-dir "{{repo_dir}}" --default-flavor "{{default_flavor}}" --verb unexpose "$raw_target")"
     key="$spec"
     case "$key" in *:*) key="${key%%:*}" ;; esac
     if [ -z "$key" ]; then

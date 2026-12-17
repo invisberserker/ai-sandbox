@@ -27,8 +27,8 @@ row "attach [name|-flavor] [vm]"  "Shell into running sandbox (exit stops nothin
 row "open [name|-dsh|-ch] [vm]"   "Open Web UI (copies token URL / UI password)"
 row "shell [name|-flavor] [vm]"   "One-off ephemeral sandbox session"
 row "logs [name|-flavor] [-f]"    "Print or follow running sandbox logs"
-row "clean [name|-flavor] [vm]"   "Stop sandbox & relays (keep volumes)"
-row "purge [name|-flavor] [vm]"   "Wipe flavor volumes (prompts y/N)"
+row "clean [name|-flavor] [vm]"        "Stop sandbox & relays (explicit if >1 flavor)"
+row "purge <name-flavor|-flavor> [vm]"  "Wipe flavor volumes (explicit flavor, y/N)"
 echo
 
 printf '%s\n' "${b}Files, Snapshots & Ports${r}"
@@ -59,5 +59,5 @@ row "verify [vm]"                 "Run full VM & five-flavor smoke tests"
 row "nuke [vm]"                   "Delete VM entirely (source/secrets survive)"
 echo
 
-printf '%s\n' "${d}Flavors: <name> (opencode)  -dsh (deepseek)  -ch (chamber)  -pi  -clean${r}"
+printf '%s\n' "${d}Flavors: -oc (opencode)  -dsh (deepseek)  -ch (chamber)  -pi  -clean${r}"
 printf '%s\n' "${d}Details: docs/COMMANDS.md  |  just --list shows raw Justfile recipes${r}"

@@ -58,7 +58,7 @@ while [ "$#" -gt 0 ]; do
             usage
             exit 0
             ;;
-        -dsh|-ch|-pi|-clean)
+        -oc|-dsh|-ch|-pi|-clean)
             positional+=("$1")
             shift
             ;;
@@ -89,7 +89,7 @@ fi
 resolved="$(bash "$SCRIPT_DIR/resolve-project.sh" --allow-flavor --repo-dir "$repo_dir" "$raw_name")"
 
 case "$resolved" in
-    *-pi|*-clean)
+    *-oc|*-pi|*-clean)
         echo "'$resolved' has no Web UI — use: box attach $resolved" >&2
         exit 1
         ;;

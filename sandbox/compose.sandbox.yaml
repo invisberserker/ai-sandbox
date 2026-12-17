@@ -3,7 +3,7 @@
 # =============================================================================
 # Knobs live in ~/.config/ai-sandbox-projects/<project>/.sandbox.env (mounted
 # read-only at /mnt/sandbox-cfg/<project>; never reads a repo's .env).
-# Named volumes namespace by COMPOSE_PROJECT_NAME (<proj>[-dsh|-ch|-pi|-clean]),
+# Named volumes namespace by COMPOSE_PROJECT_NAME (<proj>-<oc|dsh|ch|pi|clean>),
 # so all five flavors share /workspace cleanly with disjoint state.
 # Runtime: sysbox-runc gives UID-0 + private inner dockerd inside an
 # unprivileged VM user namespace (no privileged:true). See docs/SECURITY.md.

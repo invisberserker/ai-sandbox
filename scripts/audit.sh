@@ -111,6 +111,7 @@ if [ -n "$proj" ]; then
         proj="$(bash "$SCRIPT_DIR/resolve-project.sh" --repo-dir "$REPO_DIR")"
     fi
     case "$proj" in
+        *-oc)    proj="${proj%-oc}" ;;
         *-dsh)   proj="${proj%-dsh}" ;;
         *-ch)    proj="${proj%-ch}" ;;
         *-pi)    proj="${proj%-pi}" ;;

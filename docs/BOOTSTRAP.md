@@ -104,12 +104,12 @@ stays powered on, so the live context (running TUI, tmux, dev servers)
 accumulates across days and project switches:
 
 ```bash
-box up proj-alpha        # start persistent background sandbox
-box attach proj-alpha    # attach; `attach` alias enters tmux; Ctrl-b d; exit
+box up proj-alpha-oc     # start persistent background sandbox (or `box up proj-alpha` via DEFAULT_FLAVOR)
+box attach proj-alpha    # auto-selects sole running flavor; `attach` alias enters tmux; Ctrl-b d; exit
 box attach proj-alpha    # days later — still running
 ```
 
-`box clean proj-alpha` stops the container while keeping volumes (caches,
+`box clean proj-alpha-oc` stops the container while keeping volumes (caches,
 inner images, OpenCode session history under `~/.local/share/opencode`).
 `box shell` is for one-offs in closed projects (refused while that flavor
 is `up`; see [COMMANDS.md](COMMANDS.md)).
@@ -182,7 +182,7 @@ Opt into a contiguous window in `.sandbox.env` (`SANDBOX_PORTS=1` +
 for `box up`:
 
 ```bash
-box up proj-alpha && box attach proj-alpha
+box up proj-alpha-oc && box attach proj-alpha
 ```
 
 For one-off ports (or `box shell`), run `box expose proj-alpha 3000`
@@ -223,7 +223,7 @@ box up proj-alpha           # sandbox runs in the background
 Notes:
 - Pick the `ai-box` docker context in VS Code's Docker view; `vscode-server`
   persists across container resets.
-- Terminal purists: `box attach proj-alpha`. Never run agents via Remote-SSH
+- Terminal purists: `box attach proj-alpha` (or `proj-alpha-oc`). Never run agents via Remote-SSH
   directly into `lima-ai-box`.
 
 ## Day-2 short list
@@ -231,6 +231,6 @@ Notes:
 - Weekly: `box bump-agents && box build && box verify`
 - Health / sync host copies: `box verify`, `box status [--sync]`
 - Reference & Mac hardening: [COMMANDS.md](COMMANDS.md), [HOST-SETUP.md](HOST-SETUP.md), [RUNBOOK.md](RUNBOOK.md)
-- Reset one flavor: `box clean <p>[-flavor]` / `box purge <p>[-flavor]`
+- Reset one flavor: `box clean <p>-flavor` / `box purge <p>-flavor`
 - Snapshots: `box snapshot <p> [label]` / `box rollback <p> [--diff <snap> | <snap> --path <rel>]`
 - Rebuild VM: `box vm-rebuild` (sizing in `.lima.env`)
