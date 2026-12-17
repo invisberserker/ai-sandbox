@@ -25,8 +25,9 @@ every daemon pulls through the VM's registry-mirror cache (the
 `REGISTRY_IMAGE` pin in `vm/ai-box.yaml`; outer via `daemon.json`, inner
 via the entrypoint's `--registry-mirror`), so an image is fetched from
 Docker Hub once and served at disk speed to every other project. Disk
-duplication per project-flavor remains by design — `just purge
-<dead-project>[-dsh|-ch|-pi|-clean]` reclaims it.
+duplication per project-flavor remains by design — `box purge
+<dead-project>[-dsh|-ch|-pi|-clean]` reclaims it (`box ls --stats`
+shows per-flavor volume sizes).
 
 Deep dive: [ARCHITECTURE.md](ARCHITECTURE.md) §"Registry mirror".
 
@@ -43,12 +44,12 @@ Providers ship two kinds of GUI, and they behave very differently here:
   container** (Dev Containers → Attach to Running Container, over a
   docker context pointing at the VM). Attach, not Remote-SSH: Remote-SSH
   lands on the VM's OS, where agents must not run. The DSH and
-  OpenChamber flavors are already web UIs inside the sandbox; just open
-  their localhost URLs (`just ls` shows them).
+  OpenChamber flavors are already web UIs inside the sandbox; run
+  `box open <p>-dsh` / `box open <p>-ch` (`box ls` shows them).
 
 Setup walkthrough: [BOOTSTRAP.md](BOOTSTRAP.md) §"IDEs & agent GUIs".
 
-## `just shell` or `just up` + `just attach` — which is the everyday verb?
+## `box shell` or `box up` + `box attach` — which is the everyday verb?
 
 Both are correct — for different jobs. The mistake is using `shell` for
 work that spans days. "Ephemeral" refers to the container OS, not to
@@ -68,7 +69,7 @@ your project's memory, and the split follows what carries the context:
   edit, an inspection, asking an agent for a dad joke. Never while that
   flavor is already `up` — the one-off container would put a second
   inner daemon on the project's docker store and corrupt it. The
-  `shell` recipe refuses and points at `just attach`; the same refusal
+  `shell` recipe refuses and points at `box attach`; the same refusal
   covers a forgotten earlier `shell` session still holding the store.
   The rule applies per flavor (a `shell test-dsh` next to an up'd
   `test` is fine — disjoint stores).
@@ -76,15 +77,15 @@ your project's memory, and the split follows what carries the context:
 What persists across resets either way (volumes): source, build caches,
 inner docker images, OpenCode config/auth — and OpenCode's session
 history (`~/.local/share/opencode`, on the `home-local` volume), so even
-after `just clean` a past conversation can be resumed from the TUI
+after `box clean` a past conversation can be resumed from the TUI
 instead of re-primed from scratch. What only `up` preserves: the live
 process tree.
 
 Full command reference: [COMMANDS.md](COMMANDS.md).
 
-## Why did `docker logs` on my `just shell` session flood the terminal and eat Ctrl+C?
+## Why did `docker logs` on my `box shell` session flood the terminal and eat Ctrl+C?
 
-The container's **main pty is your TUI**. `just shell` (compose `run`)
+The container's **main pty is your TUI**. `box shell` (compose `run`)
 attaches the interactive session to the container's main pty, and for
 `tty: true` containers the log store *is* that pty's output — every
 Bubble Tea frame the OpenCode TUI ever drew, including terminal
@@ -98,7 +99,7 @@ second window: `reset` (or `stty sane`) on the wedged tty.
 
 `up`-mode containers log only the quiet supervisor stream (`[sandbox-init]`
 lines) — your TUI lives in tmux/`exec` ptys, which docker never logs.
-That's why `just logs` is guarded: it refuses to replay a live
+That's why `box logs` is guarded: it refuses to replay a live
 shell-mode session and tells you so. Raw `docker logs` bypasses the
 guard — now you know why not to.
 
@@ -114,15 +115,15 @@ split:
 - **Declarative window** (compose `ports:` style): `SANDBOX_PORTS=1` +
   `PORT_BASE`/`PORT_BASE_END` in the project's `.sandbox.env`, covering
   your app's contiguous dev ports. Identity mapping — sandbox port N
-  appears on Mac localhost:N — published on every `just up`. With the same
+  appears on Mac localhost:N — published on every `box up`. With the same
   switch on, the `-dsh`/`-ch` flavors get their own windows
   (`DSH_PORT_BASE`/`CHAMBER_PORT_BASE`), so all flavors of one dir
   coexist (the `-pi` flavor, like the bare one, keeps the base window).
-- **Imperative relay** (`kubectl port-forward` style): `just expose
+- **Imperative relay** (`kubectl port-forward` style): `box expose
   <name> [HOST:CONTAINER]` — one port, any port, works on live `shell`
   sessions too; natural claim on the same number, loud conflict
-  otherwise. `just expose <name>` (no spec) lists what the sandbox is
-  listening on; `just unexpose` releases (`--all` = fleet reset).
+  otherwise. `box expose <name>` (no spec) lists what the sandbox is
+  listening on; `box unexpose` releases (`--all` = fleet reset).
 
 Why not fully automatic ("bind and it's reachable")? Two hard reasons:
 an eager wide publish breaks the moment two sandboxes run — which is
@@ -130,7 +131,7 @@ the whole point of multi-flavor projects — and letting a sandbox expose
 *itself* would require giving the agent access to the outer docker
 daemon, a direct violation of the isolation model (sandboxes only ever
 talk to their private inner daemon). Even k8s's own answer for "reach
-my pod from the laptop" is a per-port forward command; `just expose` is
+my pod from the laptop" is a per-port forward command; `box expose` is
 that primitive.
 
 Full walkthrough: [RUNBOOK.md](RUNBOOK.md) → "Two network layers".
@@ -168,23 +169,21 @@ the gateway remains the only no-real-credential-in-sandbox option.
 
 ## Why `just`, and what is it?
 
-`just` is a command runner — a Justfile is named shell recipes with
-parameters, defaults and one-line doc comments; `just --list` prints
-the menu. No build system, no timestamps (the "Make for tasks, minus
-Make" pitch).
+`just` is the command runner behind the `box` shim — a Justfile holds named
+shell recipes with parameters and defaults; `box --list` prints the clean
+grouped menu (`just --list` shows raw Justfile recipes). No build system,
+no timestamps (the "Make for tasks, minus Make" pitch).
 
 It earns its place here because this stack's operations are two-hop
 (macOS → VM → docker) and quoting-hostile: the raw form of "shell into
 project X" is a long `limactl shell … bash -lc "cd … && docker compose
 -f … --project-directory . …"` incantation with silent failure modes
 (forget `--project-directory` and the wrong directory gets bind-mounted
-as `/workspace`). The Justfile turns each load-bearing detail into a
-named verb, gives the docs stable commands to reference, and makes
-`just --list` the self-documenting API of the system — and the full
-reference beyond those one-liners is [COMMANDS.md](COMMANDS.md). The
-escape hatch is real though: every recipe is 2-5 lines of bash, so
-porting to `scripts/*.sh` is mechanical if the dependency ever bothers
-you.
+as `/workspace`). The Justfile + `box` shim turns each load-bearing detail
+into a named verb, gives the docs stable commands to reference, and the
+full reference is [COMMANDS.md](COMMANDS.md). The escape hatch is real
+though: every recipe is short bash (or delegates to `scripts/*.sh`), so
+porting off `just` is mechanical if the dependency ever bothers you.
 
 ## What is docker-bake.hcl?
 
@@ -199,10 +198,10 @@ Role: it's to *building* images what docker-compose.yaml is to
 matrix means a separate `docker build` per target, each with a different
 subset of ~10 `--build-arg`s and two `-t` tags, with version pins
 living in shell code. docker-bake.hcl declares that matrix: `variable`
-blocks are the version pins (the single source of truth `just
-bump-agents` rewrites), `target` blocks say "build stage X with these
-args, tag it thus", `group default` is what `just build` produces —
-all in one parallel run that evaluates shared stages once.
+`variable` blocks are the version pins (`box bump-agents` rewrites them),
+`target` blocks say "build stage X with these args, tag it thus", and
+`group default` is what `box build` produces — all in one parallel run
+that evaluates shared stages once.
 
 Division of labor: Dockerfile = *how an image is assembled*;
 docker-bake.hcl = *what gets built, with which versions, under which
@@ -215,13 +214,13 @@ The naive pattern — start dockerd in the background, readiness-poll, then
 `exec "$@"` — leaves the inner dockerd with **no graceful shutdown path**:
 on `docker stop`, tini forwards SIGTERM to its direct child only (the
 exec'd session command — which dies instantly if it has no handler, or, if
-it's the interactive bash of `just up`, IGNORES SIGTERM outright and hangs
+it's the interactive bash of `box up`, IGNORES SIGTERM outright and hangs
 the stop until docker's grace-period SIGKILL); the background daemon is a
 grandchild nobody signals, and once the main process exits, Docker
 hard-kills the cgroup. The daemon therefore always ends up SIGKILLed
 mid-write. With a throwaway container that's harmless; with our
 **persistent** `inner-docker-data` volume it's a corruption lottery for
-the image store ("failed to read …json" on a future boot, cure = `just
+the image store ("failed to read …json" on a future boot, cure = `box
 purge`).
 
 `docker-entrypoint.sh` instead keeps the shell alive as a supervisor:
@@ -230,7 +229,7 @@ the session command runs as a background *child* (no exec), and
 cleanup", asking each child to leave in the way it actually honors:
 
 - **Session: SIGHUP first, not TERM.** An interactive bash on the compose
-  PTY (`tty: true` → `just up`) ignores SIGTERM — the old TERM-here
+  PTY (`tty: true` → `box up`) ignores SIGTERM — the old TERM-here
   design hung the stop until docker's grace-period SIGKILL. HUP is
   honored and propagates to the session's jobs (tmux, dev servers);
   if it lingers past a bounded ~5 s, escalate to SIGKILL, then reap

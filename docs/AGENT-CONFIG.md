@@ -10,7 +10,7 @@ For gateway-routed providers, all keys inside sandboxes are per-project
 phantom tokens. Real keys live on disk only on the Mac
 (`~/.ai-secrets/ai-gateway.env`, never mounted into the VM) and are
 streamed over SSH into VM RAM (`/run/ai-gateway/secrets.env`) by
-`just vm-up` / `just seed-secrets`. Direct BYOK (see below) is the
+`box vm-up` / `box seed-secrets`. Direct BYOK (see below) is the
 explicit exception: those real keys live in the sandbox.
 
 ## Gateway routes
@@ -84,7 +84,7 @@ the workspace key); the old `OPENCODE_GO_API_KEY` alias was removed.
 
 `"update": "disable"` turns off the CLI's update checks: the image pins
 the CLI, so an in-sandbox update notice would be noise (and phone-home
-traffic) — refreshing is `just bump-agents && just build`, never an
+traffic) — refreshing is `box bump-agents && box build`, never an
 in-container upgrade. The chamber flavor bakes this same file, so its
 bundled engine gets the same treatment.
 
@@ -127,7 +127,7 @@ escape hatch only for providers that cannot use a custom base URL.)
 Sandboxes created before this override was baked keep their old
 `opencode.json` on the `home-config` volume — hand-edit
 `/root/.config/opencode/opencode.json` inside them to add the
-`deepseek` block, or `just purge <project>` to re-seed from the image.
+`deepseek` block, or `box purge <project>` to re-seed from the image.
 
 ### Phantom catalog providers (OpenAI, OpenCode Zen) — disabled by default
 
@@ -162,7 +162,7 @@ Sandboxes created before this list was baked keep their old
 in the OpenChamber UI (Settings → Providers → enable toggle OFF for
 OpenAI and OpenCode Zen — the toggle writes this exact field to that
 project's volume config) or by hand-editing
-`/root/.config/opencode/opencode.json`; or `just purge <project>-ch`
+`/root/.config/opencode/opencode.json`; or `box purge <project>-ch`
 to re-seed.
 
 **Re-enabling OpenAI later (when you have a real key).** This is the
@@ -205,7 +205,7 @@ none in this stack).
    }
    ```
 
-   Then `just seed-secrets && just gateway-reload` (the route validates
+   Then `box seed-secrets && box gateway-reload` (the route validates
    before it is installed).
 
 2. Sandbox env: the compose phantom tokens already provide `OPENAI_API_KEY`,
@@ -221,7 +221,7 @@ none in this stack).
    block (v2 `settings.baseURL`) is not present today. Add it and remove
    `"openai"` from `disabled_providers` — in the baked image for every
    project (`images/rootfs/root/.config/opencode/opencode.json`, then
-   `just build`), or per project by hand-editing the seeded
+   `box build`), or per project by hand-editing the seeded
    `/root/.config/opencode/opencode.json` on that project's volume:
 
    ```json
@@ -317,8 +317,8 @@ BYOK note below for one-off providers.
 4. Seed the new key and apply the route:
 
    ```bash
-   just seed-secrets
-   just gateway-reload     # copies Caddyfile to the VM, validates, gracefully reloads
+   box seed-secrets
+   box gateway-reload      # copies Caddyfile to the VM, validates, gracefully reloads
    ```
 
 ### Direct BYOK (the escape hatch)
@@ -339,14 +339,13 @@ through a published port.
 ### Start it
 
 ```bash
-just new dsh-proj
-just up dsh-proj-dsh
-# prints http://localhost:3080
+box new dsh-proj
+box up dsh-proj-dsh
+# prints http://dsh-proj-dsh.localhost:4080
+box open dsh-proj-dsh   # extracts /deepseek?token=… link & opens browser
 ```
 
-Open that URL in a browser on the Mac. DSH may print a runtime URL/token
-in the startup logs; `just logs dsh-proj-dsh` shows it if you need it —
-that is also where the first-auth `/deepseek?token=…` link lives.
+Or check `box logs dsh-proj-dsh` for the first-auth `/deepseek?token=…` link.
 
 The container command is `/usr/local/bin/dsh-web`, which binds the DSH web
 server to the sandbox's eth0 address on port 3080, trusts
@@ -363,11 +362,12 @@ range per concurrent DSH project. Other flavors ignore both.
 Useful commands:
 
 ```bash
-just ls                       # every project's flavors + web UI URLs
-just logs dsh-proj-dsh       # startup log (URL/token; add -f to follow)
-just attach dsh-proj-dsh     # shell inside the running sandbox
-just clean dsh-proj-dsh      # stop/remove container; dsh-home volume kept
-just purge dsh-proj-dsh      # also wipe dsh-home + inner images/caches
+box ls                        # every project's flavors + web UI URLs
+box open dsh-proj-dsh         # open browser with auto-auth token
+box logs dsh-proj-dsh         # startup log (URL/token; add -f to follow)
+box attach dsh-proj-dsh       # shell inside the running sandbox
+box clean dsh-proj-dsh        # stop/remove container; dsh-home volume kept
+box purge dsh-proj-dsh        # also wipe dsh-home + inner images/caches
 ```
 
 ### Provider wiring
@@ -436,7 +436,7 @@ rebuild**, because the Dockerfile installs dsh without a lockfile and
 fetched list into `cordis.patch.yml` — an explicit `models:` list freezes
 the catalog, and later pi-ai id churn makes it fail resolution. A project
 whose dsh-home volume was seeded before this route existed keeps the old
-profile patch: purge it (`just purge <project>-dsh`) or hand-edit the patch
+profile patch: purge it (`box purge <project>-dsh`) or hand-edit the patch
 to pick the route up — and a profile from before the key-name cleanup names
 `OPENCODE_GO_API_KEY`, so change that to `OPENCODE_API_KEY` too.
 
@@ -489,14 +489,14 @@ sandbox through the VM-side Caddy Web UI proxy (`ai-webui.service`).
 ### Start it
 
 ```bash
-just new chamber-proj
-just up chamber-proj-ch
+box new chamber-proj
+box up chamber-proj-ch
 # prints http://chamber-proj-ch.localhost:4080 and the password hint
+box open chamber-proj-ch   # copies UI password to clipboard & opens browser
 ```
 
-Open that URL in a browser on the Mac. The launcher
-(`/usr/local/bin/chamber-web`) prints the UI password on every boot —
-`just logs chamber-proj-ch` shows it. Set `CHAMBER_UI_PASSWORD` in
+The launcher (`/usr/local/bin/chamber-web`) prints the UI password on every
+boot (`box open` copies it automatically; `box logs chamber-proj-ch` prints it).
 `~/.config/ai-sandbox-projects/<project>/.sandbox.env` for a stable
 password across container recreates. Multiple concurrent `-ch` projects
 share port `4080` cleanly via distinct hostnames
@@ -540,7 +540,7 @@ template in `gateway/Caddyfile`) and reference the dummy env var; never
 paste a real key into the sandbox.
 
 A rebuild refreshes the catalog and engine together: bump
-`OPENCHAMBER_VERSION` (`just bump-agents`) and `just build`. Do not
+`OPENCHAMBER_VERSION` (`box bump-agents`) and `box build`. Do not
 adopt model lists into hand-written config — the same freeze-again
 rule as the other catalog routes.
 
@@ -552,7 +552,7 @@ rule as the other catalog routes.
   config under `~/.config/opencode`, sessions under
   `~/.local/share/opencode` — all on the standard home-config/home-local
   volumes, no flavor-specific volume. Re-seed the baked config by
-  removing the flavor's `home-config` volume (`just purge` wipes it).
+  removing the flavor's `home-config` volume (`box purge` wipes it).
 - Telemetry: like every flavor, `DO_NOT_TRACK=1` is baked into the
   compose environment — OpenChamber's documented opt-out for its
   anonymous usage reports and update checks.
@@ -569,13 +569,13 @@ rule as the other catalog routes.
 This is the **Pi coding agent** (earendil-works/pi) **TUI** running
 inside a sysbox sandbox — same shape as the opencode flavor: no web UI,
 no published port, no password. The image keeps the base `bash` session
-process; run `pi` inside it (via `just shell <p>-pi`, or `just up
-<p>-pi` + `just attach <p>-pi` + tmux for long sessions). The VM stays
+process; run `pi` inside it (via `box shell <p>-pi`, or `box up
+<p>-pi` + `box attach <p>-pi` + tmux for long sessions). The VM stays
 agent-less. Pi's agent home is `/root/.pi/agent` on the per-flavor
 `pi-home` volume (compose.pi.yaml), seeded on first mount from the
 image's baked config — the same first-mount seeding contract as the
 opencode/dsh configs above. Sessions, the auth store and Pi's
-models-store cache ride that volume; `just purge <p>-pi` wipes and
+models-store cache ride that volume; `box purge <p>-pi` wipes and
 re-seeds it.
 
 ### DeepSeek official via the gateway (config override)
@@ -640,7 +640,7 @@ catalog fetched from pi.dev over the bundled one — absolute
 above, and the overlay is cached in the agent dir's
 `models-store.json`, where it is restored on later runs even after
 offline mode is re-enabled. A volume poisoned that way is healed only
-by `just purge <p>-pi` (wipes `pi-home`); hand-deleting
+by `box purge <p>-pi` (wipes `pi-home`); hand-deleting
 `models-store.json` inside the sandbox also works.
 
 ### Phantoms, defaults, and the picker
@@ -677,8 +677,8 @@ No agent baked in — a clean slate. It has the full toolchains, the inner
 Docker daemon, and the dummy gateway env vars:
 
 ```bash
-just new tools-proj
-just up tools-proj-clean
+box new tools-proj
+box up tools-proj-clean
 ```
 
 For an ad-hoc OpenAI-compatible tool:
@@ -702,9 +702,9 @@ dummy `OPENCODE_API_KEY`.
   token is missing/unsynced or disabled (`ALLOW_OPENCODE_GO=0` /
   `ALLOW_DEEPSEEK=0`). Check
   `~/.config/ai-sandbox-projects/<project>/.sandbox.env` and run
-  `just gateway-reload` (or `just up`).
+  `box gateway-reload` (or `box up`).
 - **401 from the upstream** — the route and phantom token passed, but the
-  real key is missing or rejected. Check `just seed-secrets` and
+  real key is missing or rejected. Check `box seed-secrets` and
   `~/.ai-secrets/ai-gateway.env`.
 - **The upstream's own auth error quoting the sandbox's phantom token** —
   the request bypassed the gateway and hit the provider origin directly;
@@ -716,7 +716,7 @@ dummy `OPENCODE_API_KEY`.
 - **404/502** — path/base-URL drift or upstream unreachable. Check the
   sandbox base URL against the route table: the native path after the route
   prefix must be exactly what the harness normally sends.
-- **DSH page loads but API calls fail** — check `just logs <p>-dsh`;
+- **DSH page loads but API calls fail** — check `box logs <p>-dsh`;
   confirm the provider base URL is `/deepseek/v1` and `DEEPSEEK_API_KEY`
   is the phantom token.
 - **DSH rejects the Host header** — the launcher trusts
