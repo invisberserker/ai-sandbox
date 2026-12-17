@@ -52,7 +52,7 @@ Harness Web UI), `-ch` (OpenChamber Web UI), `-pi` (Pi TUI), `-clean`
 | `box shell [name\|-flavor] [vm]` | One-off ephemeral container (removed at exit; volumes persist). Takes an auto APFS snapshot first (`SANDBOX_SNAPSHOT=0` opts out). Refused while any container of that flavor holds `inner-docker-data`. |
 | `box up [name\|-flavor] [vm]` | Start persistent background sandbox (live TUI, tmux, dev servers survive across days). Takes an auto APFS snapshot when starting fresh; syncs Caddy routes for `-dsh`/`-ch`. |
 | `box attach [name\|-flavor] [vm]` | Enter a bash shell inside a running sandbox; exiting leaves the sandbox running. |
-| `box open [name\|-dsh\|-ch] [--print] [vm]` | Open `-dsh` (auto-extracts `/deepseek?token=…`) or `-ch` (copies boot UI password via `pbcopy`) in your macOS browser. With bare `<name>` or CWD, auto-selects if one web flavor is running. |
+| `box open [name\|-dsh\|-ch] [--print] [vm]` | Open the clean `.localhost` Web UI URL for `-dsh` or `-ch` in your macOS browser, and copy the `-dsh` first-auth `/?token=…` URL or `-ch` boot UI password via `pbcopy`. With bare `<name>` or CWD, auto-selects if one web flavor is running. |
 | `box logs [name\|-flavor] [vm] [-f]` | Print last 100 lines of a running (`up`) sandbox's log, or `-f`/`--follow` live. Refused on `shell` sessions whose log is the raw TUI escape stream ([FAQ](FAQ.md)). |
 | `box clean [name\|-flavor] [vm]` | Stop and remove containers, network, and expose relays for one flavor; volumes persist. |
 | `box purge [name\|-flavor] [vm]` | Prompts `y/N`, then deletes that flavor's volumes (`inner-docker-data`, caches, `dsh-home`/`pi-home`). Source on Mac untouched. |

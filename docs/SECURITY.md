@@ -107,8 +107,8 @@ the container over its compose network. The VM remains agent-less.
   and by anyone with local access to the Mac. Protect the Mac account;
   stop the container (`box clean <p>-dsh`) when not in use.
 - DSH's `--trusted-host` fence accepts `<p>-dsh.localhost:4080`; it does
-  not add authentication by itself. Use `box open <p>-dsh` (or the
-  `/deepseek?token=…` link printed in `box logs <p>-dsh`).
+  not add authentication by itself. Use `box open <p>-dsh` (copies the
+  `/?token=…` link to clipboard; or check `box logs <p>-dsh`).
 
 ### OpenChamber web UI
 

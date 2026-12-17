@@ -342,10 +342,10 @@ through a published port.
 box new dsh-proj
 box up dsh-proj-dsh
 # prints http://dsh-proj-dsh.localhost:4080
-box open dsh-proj-dsh   # extracts /deepseek?token=… link & opens browser
+box open dsh-proj-dsh   # opens browser & copies /?token=… URL to clipboard
 ```
 
-Or check `box logs dsh-proj-dsh` for the first-auth `/deepseek?token=…` link.
+Or check `box logs dsh-proj-dsh` for the first-auth `/?token=…` link.
 
 The container command is `/usr/local/bin/dsh-web`, which binds the DSH web
 server to the sandbox's eth0 address on port 3080, trusts
@@ -363,7 +363,7 @@ Useful commands:
 
 ```bash
 box ls                        # every project's flavors + web UI URLs
-box open dsh-proj-dsh         # open browser with auto-auth token
+box open dsh-proj-dsh         # open browser & copy first-auth token URL
 box logs dsh-proj-dsh         # startup log (URL/token; add -f to follow)
 box attach dsh-proj-dsh       # shell inside the running sandbox
 box clean dsh-proj-dsh        # stop/remove container; dsh-home volume kept

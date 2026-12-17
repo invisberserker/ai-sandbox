@@ -119,7 +119,7 @@ is `up`; see [COMMANDS.md](COMMANDS.md)).
 ```bash
 box new dsh-proj
 box up dsh-proj-dsh      # starts http://dsh-proj-dsh.localhost:4080
-box open dsh-proj-dsh    # extracts token link & opens browser
+box open dsh-proj-dsh    # opens browser & copies first-auth token URL to clipboard
 ```
 
 ### OpenChamber web workspace (OpenCode engine)

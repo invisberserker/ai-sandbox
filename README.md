@@ -128,7 +128,7 @@ launches your Mac browser. The VM stays agent-less in all cases.
 | --- | --- |
 | See projects, states & posture | `box ls [--stats]` (`--stats` adds CPU/RAM, volume sizes, VM disk) |
 | Start persistent sandbox | `box up [proj\|-flavor]` (`-dsh`, `-ch`, `-pi`, `-clean`, or bare) |
-| Open `-dsh`/`-ch` Web UI in browser | `box open [proj\|-dsh\|-ch]` (auto-auth link or copies UI password) |
+| Open `-dsh`/`-ch` Web UI in browser | `box open [proj\|-dsh\|-ch]` (opens URL & copies token URL / UI password) |
 | Attach to running sandbox | `box attach [proj\|-flavor]` |
 | One-off task in closed project | `box shell [proj\|-flavor]` (refused while that flavor is up) |
 | Take / diff / restore APFS snapshots | `box snapshot [proj] [label]` / `box rollback [proj] [--diff <snap> \| <snap> --path <rel>]` |

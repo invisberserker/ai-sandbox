@@ -564,12 +564,12 @@ up name="" vm=vm_name:
       *-dsh)
         just -f {{justfile()}} _webui_sync "$vm"
         echo "DSH web UI:  http://${p}.localhost:{{webui_port}}"
-        echo "first auth:  box logs $p — open the /deepseek?token=… link it prints"
+        echo "first auth:  box open $p (copies /?token=… URL to clipboard) or box logs $p"
         ;;
       *-ch)
         just -f {{justfile()}} _webui_sync "$vm"
         echo "OpenChamber web UI:  http://${p}.localhost:{{webui_port}}"
-        echo "UI password:         box logs $p — the launcher prints it on every boot"
+        echo "UI password:         box open $p (copies to clipboard) or box logs $p"
         ;;
     esac
 

@@ -5,8 +5,9 @@
 # Usage:
 #   box open [NAME|-dsh|-ch] [--print] [--vm VM] [VM]
 #
-# - For -dsh: extracts the live /deepseek?token=... link from container logs
-#   and opens http://<proj>-dsh.localhost:<port>/deepseek?token=... in macOS.
+# - For -dsh: extracts the live /?token=... link from container logs, copies
+#   http://<proj>-dsh.localhost:<port>/?token=... to the macOS clipboard
+#   (pbcopy) for first-time auth, and opens http://<proj>-dsh.localhost:<port>.
 # - For -ch : extracts the boot UI password from [chamber] UI password: ...,
 #   copies it to the macOS clipboard (pbcopy), and opens
 #   http://<proj>-ch.localhost:<port>.
@@ -23,7 +24,7 @@ usage:
   box open [NAME|-dsh|-ch] [--print] [--vm <name>] [VM]
 
 options:
-      --print       print URL (and password note for -ch) without opening browser
+      --print       print URL (and credential status) without copying or opening browser
       --vm <name>   target VM name (default from $VM_NAME / .just.env / ai-box)
   -h, --help        show this help
 EOF
@@ -129,36 +130,155 @@ case "$resolved" in
         ;;
 esac
 
-logs_raw="$(limactl shell "$vm" -- docker logs --tail 200 "${target}-agent-1" 2>&1 || true)"
-logs_clean="$(printf '%s\n' "$logs_raw" | sed $'s/\x1b\\[[0-9;?]*[a-zA-Z]//g' | tr -d '\r')"
+copy_clipboard() { # <value> <label>
+    local val="$1" label="$2"
+    if ! command -v pbcopy >/dev/null 2>&1; then
+        echo "note: pbcopy not found — could not copy ${label} to clipboard" >&2
+        return 1
+    fi
+    if ! printf '%s' "$val" | pbcopy; then
+        echo "note: pbcopy failed — could not copy ${label} to clipboard" >&2
+        return 1
+    fi
+    return 0
+}
+
+max_wait="${BOX_OPEN_WAIT_SECS:-20}"
+case "$max_wait" in
+    ''|*[!0-9]*)
+        echo "invalid BOX_OPEN_WAIT_SECS '$max_wait' (expected non-negative integer)" >&2
+        exit 1
+        ;;
+esac
+
+wait_http=0
+if [ "$print_only" = 0 ] && [ "${BOX_NO_OPEN:-0}" != "1" ]; then
+    wait_http=1
+fi
+
+case "$target" in
+    *-dsh) flavor="dsh" ;;
+    *-ch)  flavor="ch" ;;
+esac
+
+cname="${target}-agent-1"
+IFS= read -r -d '' vm_script <<'VM_EOF' || true
+set -euo pipefail
+cname="$1"
+flavor="$2"
+webui_port="$3"
+target="$4"
+wait_http="$5"
+max_wait="$6"
+esc="$(printf '\033')"
+
+extract_cred() {
+    case "$flavor" in
+        ch)
+            LC_ALL=C docker logs "$cname" 2>&1 \
+              | LC_ALL=C grep -aF -- '[chamber] UI password: ' \
+              | tail -1 \
+              | LC_ALL=C sed -E "s/${esc}\\[[0-9;?]*[a-zA-Z]//g" \
+              | tr -d '\r' \
+              | LC_ALL=C sed -n 's/.*\[chamber\] UI password: //p' \
+              | LC_ALL=C sed 's/[[:space:]]*$//' || true
+            ;;
+        dsh)
+            local lines tp
+            lines="$(LC_ALL=C docker logs "$cname" 2>&1 \
+              | LC_ALL=C grep -aF -- 'token=' \
+              | LC_ALL=C sed -E "s/${esc}\\[[0-9;?]*[a-zA-Z]//g" \
+              | tr -d '\r' || true)"
+            tp="$(printf '%s\n' "$lines" \
+              | LC_ALL=C sed -nE 's#.*dsh web:[[:space:]]+https?://[^/[:space:]"'\''<>)?]+((/[^[:space:]"'\''<>)?]*)?\?([^[:space:]"'\''<>)]*&)?token=[^[:space:]"'\''<>)]+).*#\1#p' \
+              | tail -1 || true)"
+            if [ -z "$tp" ]; then
+                tp="$(printf '%s\n' "$lines" \
+                  | LC_ALL=C sed -nE 's#.*https?://[^/[:space:]"'\''<>)?]+((/[^[:space:]"'\''<>)?]*)?\?([^[:space:]"'\''<>)]*&)?token=[^[:space:]"'\''<>)]+).*#\1#p' \
+                  | tail -1 || true)"
+            fi
+            case "$tp" in
+                \?*) tp="/$tp" ;;
+            esac
+            printf '%s\n' "$tp"
+            ;;
+    esac
+}
+
+cred=""
+max_iters=$(( max_wait * 2 ))
+attempt=0
+while :; do
+    cred="$(extract_cred)"
+    if [ -n "$cred" ]; then
+        break
+    fi
+    if [ "$attempt" -ge "$max_iters" ]; then
+        break
+    fi
+    running_state="$(docker inspect -f '{{.State.Running}}' "$cname" 2>/dev/null || true)"
+    if [ "$running_state" != "true" ]; then
+        break
+    fi
+    if [ "$attempt" -eq 0 ]; then
+        printf 'waiting for %s to finish starting...\n' "$target" >&2
+    fi
+    attempt=$(( attempt + 1 ))
+    sleep 0.5
+done
+
+if [ "$wait_http" = 1 ] && [ -n "$cred" ]; then
+    http_attempt=0
+    while [ "$http_attempt" -lt 20 ]; do
+        code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 1 -H "Host: ${target}.localhost:${webui_port}" "http://127.0.0.1:${webui_port}/" 2>/dev/null || true)"
+        case "$code" in
+            ""|000|502)
+                sleep 0.5
+                http_attempt=$(( http_attempt + 1 ))
+                ;;
+            *)
+                break
+                ;;
+        esac
+    done
+fi
+
+printf '%s\n' "$cred"
+VM_EOF
+cred="$(printf '%s\n' "$vm_script" | limactl shell "$vm" -- bash -s -- "$cname" "$flavor" "$webui_port" "$target" "$wait_http" "$max_wait" || true)"
 
 base_url="http://${target}.localhost:${webui_port}"
 
 case "$target" in
     *-dsh)
-        token_path="$(printf '%s\n' "$logs_clean" | grep -oE '/deepseek\?token=[^[:space:]"'\''<>]+' | tail -1 || true)"
-        if [ -n "$token_path" ]; then
-            url="${base_url}${token_path}"
+        if [ -n "$cred" ]; then
+            token_url="${base_url}${cred}"
+            if [ "$print_only" = 0 ] && [ "${BOX_NO_OPEN:-0}" != "1" ]; then
+                if copy_clipboard "$token_url" "DSH token URL"; then
+                    echo "DSH token URL copied to clipboard (paste in a tab for first auth)"
+                fi
+            elif [ "$print_only" = 1 ]; then
+                echo "DSH token URL found in container logs (run without --print to copy & open, or: box logs $target)"
+            fi
         else
-            url="${base_url}"
-            echo "note: no /deepseek?token=... link found in recent logs — opening base URL" >&2
+            echo "note: no ?token=... link found in container logs (check: box logs $target)" >&2
         fi
-        printf 'DSH Web UI: %s\n' "$url"
+        printf 'DSH Web UI: %s\n' "$base_url"
         if [ "$print_only" = 0 ] && [ "${BOX_NO_OPEN:-0}" != "1" ]; then
-            open "$url"
+            open "$base_url"
         fi
         ;;
     *-ch)
-        pw="$(printf '%s\n' "$logs_clean" | sed -n 's/.*\[chamber\] UI password: //p' | tail -1 | sed 's/[[:space:]]*$//' || true)"
-        if [ -n "$pw" ]; then
-            if [ "$print_only" = 0 ] && [ "${BOX_NO_OPEN:-0}" != "1" ] && command -v pbcopy >/dev/null 2>&1; then
-                printf '%s' "$pw" | pbcopy
-                echo "UI password copied to clipboard"
+        if [ -n "$cred" ]; then
+            if [ "$print_only" = 0 ] && [ "${BOX_NO_OPEN:-0}" != "1" ]; then
+                if copy_clipboard "$cred" "UI password"; then
+                    echo "UI password copied to clipboard"
+                fi
             elif [ "$print_only" = 1 ]; then
                 echo "UI password found in container logs (run without --print to copy & open, or: box logs $target)"
             fi
         else
-            echo "note: UI password not found in recent logs (check: box logs $target)" >&2
+            echo "note: UI password not found in container logs (check: box logs $target)" >&2
         fi
         printf 'OpenChamber Web UI: %s\n' "$base_url"
         if [ "$print_only" = 0 ] && [ "${BOX_NO_OPEN:-0}" != "1" ]; then
