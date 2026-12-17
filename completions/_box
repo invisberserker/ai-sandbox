@@ -123,11 +123,21 @@ _box() {
             ;;
         share)
             if (( CURRENT == 3 )); then
+                local -a flags
+                flags=(
+                    '--clip:drop macOS clipboard image into /mnt/shared-ro'
+                    '-r:share a directory recursively'
+                )
+                _describe -t flags 'flag' flags
                 _box_projects_bare
             elif (( CURRENT == 4 )); then
                 local -a flags
-                flags=('-r:share a directory recursively')
+                flags=(
+                    '--clip:drop macOS clipboard image into /mnt/shared-ro'
+                    '-r:share a directory recursively'
+                )
                 _describe -t flags 'flag' flags
+                _box_projects_bare
                 _files
             elif (( CURRENT >= 5 )); then
                 _files
@@ -136,11 +146,28 @@ _box() {
         unshare)
             if (( CURRENT == 3 )); then
                 local -a extra
-                extra=('--all:remove all shared items across every project')
+                extra=(
+                    '--all:remove all shared items across every project'
+                    '--clip:remove clipboard drops (clip-*)'
+                )
                 _describe -t flags 'scope' extra
                 _box_projects_bare
-            elif (( CURRENT == 4 )) && [[ "${words[3]}" != "--all" ]]; then
-                _box_shared_items "${words[3]}"
+            elif (( CURRENT == 4 )); then
+                if [[ "${words[3]}" == "--clip" ]]; then
+                    local -a extra
+                    extra=('--all:remove clipboard drops across every project')
+                    _describe -t flags 'scope' extra
+                    _box_projects_bare
+                elif [[ "${words[3]}" == "--all" ]]; then
+                    local -a extra
+                    extra=('--clip:remove only clipboard drops across every project')
+                    _describe -t flags 'scope' extra
+                else
+                    local -a extra
+                    extra=('--clip:remove clipboard drops for this project')
+                    _describe -t flags 'scope' extra
+                    _box_shared_items "${words[3]}"
+                fi
             fi
             ;;
         new)

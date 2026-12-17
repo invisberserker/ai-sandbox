@@ -1286,7 +1286,7 @@ unexpose name="" spec="" vm=vm_name:
         ' _ "$p" "$key"
     fi
 
-# share NAME [-r] [PATH] — share a host file or directory read-only into /mnt/shared-ro (no PATH = list).
+# share [NAME] [-r] [PATH] | --clip — share host files, dirs, or clipboard images read-only into /mnt/shared-ro.
 [group('projects')]
 [positional-arguments]
 share *args:
@@ -1295,12 +1295,13 @@ share *args:
     export BOX_CALLER_PWD="${BOX_CALLER_PWD:-{{invocation_directory()}}}"
     bash "{{repo_dir}}/scripts/share.sh" "$@"
 
-# unshare NAME [ITEM] | --all — remove ephemerally shared host files from /mnt/shared-ro.
+# unshare [NAME] [ITEM] | --clip [--all] | --all — remove ephemerally shared host files from /mnt/shared-ro.
 [group('projects')]
 [positional-arguments]
 unshare *args:
     #!/bin/bash
     set -euo pipefail
+    export BOX_CALLER_PWD="${BOX_CALLER_PWD:-{{invocation_directory()}}}"
     bash "{{repo_dir}}/scripts/unshare.sh" "$@"
 
 # ─── web flavors (+ pi) ────────────────────────────────────────────────────────
