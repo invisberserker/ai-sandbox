@@ -1,74 +1,125 @@
 # Roadmap
 
-Where `ai-sandbox` stands today and what is planned next to raise isolation
-depth and daily ergonomics without giving up multi-flavor workflows or
-protocol-blind gateway simplicity.
-
-## Completed — Phase 1 Foundation
-
-| Area | What shipped | Reference |
-| --- | --- | --- |
-| Workspace control-plane isolation | Moved `.sandbox.env` and `.ai.env` out of writable `/workspace` to `~/.config/ai-sandbox-projects/<name>/` (mounted read-only at `/mnt/sandbox-cfg`); validated names/tags and removed `Justfile` shell interpolation | [COMMANDS.md](COMMANDS.md), [ARCHITECTURE.md](ARCHITECTURE.md) |
-| RAM-only gateway secrets | Dropped the `/mnt/secrets` VM mount and `/etc/ai-gateway/secrets.env` disk copy; `vm-up` / `seed-secrets` stream keys over SSH into `/run/ai-gateway/secrets.env` (`0600` tmpfs) | [SECURITY.md](SECURITY.md), [BOOTSTRAP.md](BOOTSTRAP.md) |
-| Gateway L7 fence & phantom tokens | Dropped `127.0.0.1:4000` bind, enforced inference-only `GET`/`POST` path allowlists, generated per-project phantom tokens + `ALLOW_*` toggles with graceful reloads over `/var/lib/caddy/admin.sock`, and added scrubbed JSON audit logs (`/var/log/ai-gateway/access.log`) | [SECURITY.md](SECURITY.md), [RUNBOOK.md](RUNBOOK.md) |
-| Container & workspace safety nets | Added `ulimits: { core: 0 }`, automatic APFS copy-on-write snapshots before `up`/`shell` (`~/.ai-snapshots/`), and `just rollback` | [COMMANDS.md](COMMANDS.md) |
-| Mac-side `.git` & CLI ergonomics | Added `host/ai-git-guard.zsh`, `host/ai-sandbox.gitconfig` (`[includeIf]`), and the `box` shim (`bin/box` → `~/.dev/box`) + zsh completion | [HOST-SETUP.md](HOST-SETUP.md) |
-
-## Completed — Phase 2 Ergonomics
-
-| Area | What shipped | Reference |
-| --- | --- | --- |
-| Caddy Web UI proxy & `-ch` suffix | Added `ai-webui.service` (`gateway/webui.Caddyfile` + `scripts/webui-sync.sh`) routing `http://<proj>-dsh.localhost:4080` and `http://<proj>-ch.localhost:4080` directly to container bridge IPs without publishing raw UI ports (`DSH_PORT`/`CHAMBER_PORT`), renamed `-chamber` to `-ch` (keeping image `ai-chamber`), and preserved `just expose` and `.sandbox.env` dev port windows | [COMMANDS.md](COMMANDS.md), [ARCHITECTURE.md](ARCHITECTURE.md) |
-| Ephemeral host sharing | Added `box share <proj> <file>` / `box share <proj> -r <dir>` and `box unshare <proj> [item]` / `box unshare --all` staging regular non-symlink files read-only at `/mnt/shared-ro` via `/mnt/sandbox-cfg`, plus `shared` display in `box ls` | [COMMANDS.md](COMMANDS.md), [SECURITY.md](SECURITY.md) |
-| Gateway audit log CLI | Added `box audit [proj] [-f] [-n N] [--denied] [--summary] [--raw]` with `kubectl logs -f`-style streaming and filtering over `/var/log/ai-gateway/access.log` | [COMMANDS.md](COMMANDS.md), [RUNBOOK.md](RUNBOOK.md) |
-| Sandbox git-push & identity guardrails | Added default-deny `git push` inside sandboxes (`SANDBOX_ALLOW_GIT_PUSH=0` via `/usr/local/bin/git` + `/etc/gitconfig` `pushInsteadOf`), fixed `agent-git-auth` to write `GIT_AGENT_NAME`/`GIT_AGENT_EMAIL` to container-only `~/.gitconfig` at boot, and tightened `host/ai-git-guard.zsh` against repo-local `user.*`, `pushurl`, and embedded HTTP(S) credentials | [SECURITY.md](SECURITY.md), [HOST-SETUP.md](HOST-SETUP.md) |
+Catalog of ideas postponed for future iteration, ordered by priority. For
+what is already shipped and how it works, see [COMMANDS.md](COMMANDS.md),
+[ARCHITECTURE.md](ARCHITECTURE.md), and [SECURITY.md](SECURITY.md).
 
 ---
 
-## Phase 2 — Planned Defense-in-Depth
+## Medium-Low — Defense-in-Depth
 
-### 1. Opt-in domain-allowlisted egress (`nono proxy` or CONNECT egress proxy)
+### 1. Opt-in domain-allowlisted egress (`nono proxy` or dual-homed CONNECT sidecar)
 
 - **Goal:** Prevent prompt-injected agents on sensitive projects from
   exfiltrating workspace code to arbitrary internet hosts while avoiding
   MITM CA certificate headaches.
-- **Proposed design:** Run a CONNECT-tunnel egress proxy (such as standalone
-  `nono proxy` with `--network-profile developer`, `api.deepseek.com`,
-  `opencode.ai`, DNS-rebinding/IMDS CIDR blocks, and optional runtime host
-  approval) opt-in per project (`SANDBOX_EGRESS=allowlist`), keeping Caddy
-  for LLM credential injection.
+- **Proposed design:** Run a non-MITM HTTP CONNECT egress proxy (such as
+  standalone `nono proxy` with `--network-profile developer` or an
+  `ai-jail`-style CONNECT proxy, with DNS-rebinding/IMDS CIDR blocks) opt-in
+  per project (`SANDBOX_EGRESS=allowlist`), keeping Caddy for LLM credential
+  injection.
 - **Architectural constraints / trade-offs:** Simply adding Docker
   `internal: true` to a sandbox network is **not** enough — an internal
   bridge has no default route, which breaks `host.docker.internal`
-  (`docker0` `:4000` gateway and `:5000` registry mirror). Enforcing hard
-  egress fail-closed requires either a dual-homed proxy/gateway sidecar
-  bridging the internal sandbox network to `docker0`/internet, or VM-side
-  `nftables` rules, plus explicit handling for inner `dockerd` image pulls,
-  OpenChamber's outbound mobile relay, and SSH `git push` (port 22). Note
-  also that interactive host approval can get clumsy quickly when agents
-  run web searches or ad-hoc `curl` calls, so any enforcement needs low
-  daily friction to be worth enabling.
+  (`docker0` `:4000` gateway and `:5000` registry mirror). The cleanest
+  fail-closed pattern without VM `nftables` surgery or MITM CA certs is a
+  **dual-homed egress sidecar** attached to both the `internal: true` sandbox
+  network and the outer bridge, forwarding `:4000`/`:5000` plus allowlisted
+  `CONNECT` domains. Still requires explicit handling for inner `dockerd`
+  image pulls, OpenChamber's outbound mobile relay, and SSH `git push`
+  (port 22), and interactive host approval can add daily friction during web
+  searches or ad-hoc `curl` calls.
 
-### 2. In-container destructive-operation policy (`nono` / command guards)
+### 2. In-container destructive-operation policy (`nono` / Landlock / agent hooks)
 
 - **Goal:** Block remaining high-blast-radius destructive tool invocations
   (such as unbounded `rm -rf` outside safe scratch paths) inside untrusted
   repos, even though the agent runs as UID 0 inside the user namespace.
-  Sandboxes are ephemeral and baked agent configs
-  (`/root/.config/opencode/opencode.json`,
-  `/root/.dsh/profiles/web/cordis.patch.yml`, `/root/.pi/agent/*`) do not
-  hold real secrets, so the focus is preventing accidental or injected
-  destructive actions rather than locking down baked config files. (Remote
-  `git push` lockdown and container-only git identity already shipped in
-  Phase 2 above; note that hard cryptographic push prevention comes from
-  keeping write SSH keys out of sandboxes or using read-only deploy keys.)
-- **Proposed design:** Wrap agent invocations with per-command policies or
-  `nono`/Landlock path guards that allow normal workspace edits and build
-  tooling while blocking catastrophic destructive operations.
-- **Architectural constraints / trade-offs:** Must preserve write access
-  for `/workspace`, legitimate session state (`~/.local/share/opencode`,
-  OpenChamber runtime state, DSH SQLite/session storage), build caches,
-  and inner `docker` socket access without breaking toolchains.
+- **Proposed design:** Pair hard kernel floors (`MNT_LOCKED` mounts + optional
+  `nono`/Landlock path guards) with **agent-semantic guardrails** (OpenCode's
+  `permission` rules in baked `opencode.json` + a lightweight Pi extension hook
+  under `/root/.pi/agent/extensions`) so models get clear, actionable refusals
+  instead of cryptic `EPERM` retry loops.
+- **Architectural constraints / trade-offs:** Must preserve write access for
+  `/workspace`, legitimate session state (`~/.local/share/opencode`,
+  OpenChamber runtime state, DSH SQLite/session storage), build caches, and
+  inner `docker` socket access without breaking toolchains.
+
+### 3. Gateway burst circuit-breaker & emergency `box freeze`
+
+- **Goal:** Bound API allowance burn from a runaway unattended agent loop
+  without destroying live forensic state.
+- **Proposed design:** A lightweight VM systemd watcher tailing
+  `/var/log/ai-gateway/access.log` to enforce per-project `SANDBOX_MAX_RPM` /
+  `SANDBOX_MAX_REQ_HOUR` ceilings (auto-revoking the project's token in
+  `/run/ai-gateway/tokens.caddy` via `admin.sock`), plus an optional
+  `box freeze` / `unfreeze` kill switch (`docker pause` + token revocation).
+- **Trade-offs:** Adds a new VM background daemon and rare-use CLI verbs;
+  existing `ALLOW_*=0` and `box clean` suffice for normal daily use.
+
+---
+
+## Low — Dynamic-Workflow & Power-User Ideas
+
+### 4. Ephemeral `overlayfs` workspace (`--overlay` / `diff` / `apply`)
+
+- **Goal:** Run agents on untrusted external repos or speculative refactors
+  without touching `~/ai-projects/<proj>` until changes are reviewed (with
+  native VM ext4 write speeds).
+- **Proposed design:** Mount `/mnt/projects/<proj>` read-only at
+  `/mnt/workspace-ro` with a VM-local `overlayfs` upperdir on `/workspace`,
+  paired with `diff` / `apply` / `discard` lifecycle handling.
+- **Trade-offs:** Significant mount/whiteout lifecycle complexity; APFS
+  snapshots + `box rollback` + git already cover undo for trusted projects.
+
+### 5. Per-flavor parallel `git worktree` support
+
+- **Goal:** Run multiple flavors (e.g. OpenCode and Pi) **simultaneously** on
+  the same repo on separate branches without colliding in `/workspace`.
+- **Proposed design:** Opt-in `box up <proj>-pi --branch <name>` creating and
+  mounting an isolated `git worktree` (or APFS CoW clone) per flavor, with
+  cleanup on `clean`/`purge`.
+- **Trade-offs:** Extra worktree `.git`-pointer and cleanup plumbing; only
+  pays off when regularly racing multiple agents concurrently on one repo.
+
+### 6. Generic non-LLM Caddy routes & Keychain / 1Password secret seeding
+
+- **Goal:** Isolate third-party REST API tokens (GitHub read-only `GET`,
+  Linear, Sentry, search APIs) behind Caddy phantom tokens and avoid plaintext
+  keys in `~/.ai-secrets/ai-gateway.env`.
+- **Proposed design:** Declarative `/ext/<service>/*` Caddy routes with method
+  allowlists, plus optional `keychain:<service>` / `op://…` lookup in
+  `scripts/seed-secrets.sh` (keeping Caddy in VM RAM unchanged).
+- **Trade-offs:** `gateway/Caddyfile` already provides a commented `/foo/*`
+  template for one-off routes, and Keychain/1Password prompts can complicate
+  unattended post-reboot `box activate` runs.
+
+### 7. Opt-out inner Docker (`SANDBOX_DOCKER=0`) & nested `bwrap` (`mcp-jail`)
+
+- **Goal:** Shave boot time / ~100–150 MB RAM on repos that never need Docker,
+  and micro-sandbox untrusted third-party MCP servers inside Sysbox using
+  nested `bubblewrap` (stripping phantom tokens, hiding `/var/run/docker.sock`,
+  enforcing `--new-session` / `--die-with-parent`).
+- **Trade-offs:** Negligible RAM impact on a 16 GiB VM and breaks uniform
+  every-sandbox-has-Docker expectations; `mcp-jail` only matters if running
+  untrusted third-party MCP servers.
+
+### 8. Direct `tmux` attach (`box attach -t`), command exec (`-- <cmd>`), & headless `box run`
+
+- **Goal:** One-hop entry into an in-sandbox `tmux` session (`tmux new -A -s
+  agent`), one-off command execution, or scripted non-interactive prompts
+  (`pi -p` / `opencode run`) in ephemeral containers.
+- **Trade-offs:** Plain `box attach` + manual `attach` alias is intuitive for
+  interactive TUI work, and there is no CI / headless automation workflow
+  requiring `box run` today.
+
+### 9. Policy dry-run (`box inspect`) & `box new --profile <strict|dev|yolo>`
+
+- **Goal:** Preview resolved mounts/limits/routes (plus lint `.ai.env` for
+  accidentally pasted real keys or `PATH=` overrides) before boot, and
+  scaffold `.sandbox.env` posture presets on `box new`.
+- **Trade-offs:** Adds CLI surface better handled by `box ls` posture badges
+  and readable `.sandbox.env` comments for a personal project count.
 
 ---
 

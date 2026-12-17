@@ -10,8 +10,10 @@ section here first.
 Tier 0  macOS host
         Source of truth for code (~/ai-projects/<proj>), per-project
         sandbox config (~/.config/ai-sandbox-projects/<proj>, shared
-        into the VM read-only), and secrets (~/.ai-secrets, 0600,
-        streamed into VM RAM on `vm-up` / `seed-secrets`, never mounted).
+        into the VM read-only), live control repo (~/dev/ai-sandbox,
+        shared into the VM read-only at /mnt/ai-sandbox-repo), and
+        secrets (~/.ai-secrets, 0600, streamed into VM RAM on `vm-up` /
+        `seed-secrets`, never mounted).
         The stack can write only ~/ai-projects (plus
         ~/.config/ai-sandbox-projects on `just new`); nothing else on
         the Mac is touched.
@@ -31,8 +33,9 @@ Tier 2  Per-flavor sandboxes  (sandbox/compose.sandbox.yaml)
 
 ### Tier 0 boundary
 
-Lima mounts exactly two paths: `~/ai-projects → /mnt/projects` (writable)
-and `~/.config/ai-sandbox-projects → /mnt/sandbox-cfg` (read-only). The
+Lima mounts three paths: `~/ai-projects → /mnt/projects` (writable),
+`~/.config/ai-sandbox-projects → /mnt/sandbox-cfg` (read-only), and the
+live control repo `~/dev/ai-sandbox → /mnt/ai-sandbox-repo` (read-only). The
 rest of the Mac home — including `~/.ai-secrets` — does not exist from
 the VM's perspective: not read-only, absent. This is the strongest
 isolation property in the whole design and it costs nothing. Keeping
@@ -257,11 +260,12 @@ per project-flavor remains by design — the isolation you bought — and
 
 ## Ephemerality ladder
 
-0. **Auto APFS CoW snapshots (`just rollback <p>`)** — `just up` (when
+0. **APFS CoW snapshots (`just snapshot <p>`, `just rollback <p>`)** — `just up` (when
    not already running) and `just shell` snapshot `~/ai-projects/<p>` to
-   `~/.ai-snapshots/<p>/<timestamp>/` (`cp -cR`, keeping the newest 3),
-   giving instant workspace rollback across both tracked and untracked
-   files.
+   `~/.ai-snapshots/<p>/<timestamp>/` (`cp -cR`, keeping the newest 3), and
+   `just snapshot <p> [label]` creates manual mid-session checkpoints (never
+   pruned by auto retention). Inspect diffs with `just rollback <p> --diff <snap>`,
+   restore a single file/dir with `--path <relpath>`, or full-restore.
 1. **`just shell <p>[-dsh|-ch|-pi|-clean]`** — new container each run: OS-level
    mutations (global packages, /etc, rogue cron) vanish; volumes persist.
 2. **`just purge <p>[-dsh|-ch|-pi|-clean]`** — also deletes that flavor's volumes

@@ -7,24 +7,44 @@ rather than symlinking or sourcing directly from the repo, because
 
 ## 1. `box` CLI shim (run commands from any directory)
 
-Install `bin/box` to `~/.dev/box` (`~/.dev` is already on your `PATH`; to
-move it later, move that single file to any directory on `PATH`, or set
-`AI_SANDBOX_DIR` if the repo lives elsewhere):
+Install `bin/box` to `~/.dev/box` (`~/.dev` is already on your `PATH`; it
+automatically prefers `~/dev/ai-sandbox` when present and falls back to
+`~/ai-projects/ai-sandbox`, or set `AI_SANDBOX_DIR` if the repo lives
+elsewhere):
 
 ```bash
 mkdir -p ~/.dev
-install -m 0755 ~/ai-projects/ai-sandbox/bin/box ~/.dev/box
+install -m 0755 ~/dev/ai-sandbox/bin/box ~/.dev/box
 ```
 
 Now `box ls`, `box new my-app`, `box up my-app-dsh`, `box attach my-app`,
-`box rollback my-app`, etc. work from any working directory without
-changing global `just` defaults.
+`box open my-app-ch`, `box rollback my-app`, etc. work from any working
+directory (and infer `<project>` automatically when run inside
+`~/ai-projects/<project>`).
 
 > [!CAUTION]
-> **Never sandbox `ai-sandbox` itself** (`box up ai-sandbox` /
-> `box shell ai-sandbox`). Agents inside `/workspace` would have write
-> access to `Justfile` and `scripts/`, which `box` / `just` executes
-> directly on your Mac.
+> **Never sandbox the live `ai-sandbox` control repo** (`box new`/`up`/`shell`
+> refuse if the target resolves to it). Keep the live repo outside
+> `~/ai-projects` (e.g. `~/dev/ai-sandbox`, mounted read-only into the VM
+> at `/mnt/ai-sandbox-repo`), and iterate on `ai-sandbox` safely in a
+> separate clone at `~/ai-projects/ai-sandbox-dev`.
+
+## 1b. Relocate the live repo outside `~/ai-projects` (recommended)
+
+If your checkout currently lives at `~/ai-projects/ai-sandbox`:
+
+```bash
+mkdir -p ~/dev
+mv ~/ai-projects/ai-sandbox ~/dev/ai-sandbox
+# Refresh ~/.dev/box (now auto-detects ~/dev/ai-sandbox) and update VM mounts:
+install -m 0755 ~/dev/ai-sandbox/bin/box ~/.dev/box
+box vm-up              # prompts y/N to mount ~/dev/ai-sandbox at /mnt/ai-sandbox-repo:ro
+box status --sync      # sync completions + host git guard copies
+
+# Optional: clone a separate working tree if you use sandboxed agents on ai-sandbox itself:
+git clone ~/dev/ai-sandbox ~/ai-projects/ai-sandbox-dev
+box new ai-sandbox-dev
+```
 
 ## 2. Zsh tab completion for `box`
 
@@ -105,14 +125,13 @@ the primary CLI protection.
 ## 5. Refreshing host copies after `git pull`
 
 Whenever you pull updates to `bin/box`, `completions/_box`, or `host/*`,
-refresh the installed copies outside `~/ai-projects`:
+check for drift and refresh the installed copies outside `~/ai-projects` in one step:
 
 ```bash
-install -m 0755 ~/ai-projects/ai-sandbox/bin/box ~/.dev/box && \
-  cp ~/ai-projects/ai-sandbox/completions/_box ~/.zfunc/_box && \
-  cp ~/ai-projects/ai-sandbox/host/ai-git-guard.zsh ~/.config/zsh/ai-git-guard.zsh && \
-  cp ~/ai-projects/ai-sandbox/host/ai-sandbox.gitconfig ~/.config/git/ai-sandbox.gitconfig
+box status --sync
 ```
+
+(`box status` compares sha256 checksums for all four host copies and checks Time Machine exclusions on `~/.lima` and `~/.ai-snapshots`; `--sync` shows `diff -u` and prompts before overwriting each file.)
 
 ## 6. Migration checklist (upgrading an existing install)
 

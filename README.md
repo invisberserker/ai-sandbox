@@ -123,7 +123,8 @@ run `box ls`, `box up`, etc. from any directory.
 
 ```bash
 brew install lima just
-cp -R <this-repo> ~/ai-projects/ai-sandbox
+cp -R <this-repo> ~/dev/ai-sandbox   # outside ~/ai-projects, mounted :ro into VM
+cd ~/dev/ai-sandbox
 
 just vm-up                    # create + provision the VM (first run ~5 min)
 just build                    # build whiteboard/opencode/deepseek/chamber/pi
@@ -131,7 +132,7 @@ just verify                   # smoke tests: VM, images, sandbox semantics, conc
 
 # wire up your OpenCode Go + DeepSeek official keys
 mkdir -p ~/.ai-secrets && chmod 700 ~/.ai-secrets
-cp ~/ai-projects/ai-sandbox/secrets/ai-gateway.env.example \
+cp ~/dev/ai-sandbox/secrets/ai-gateway.env.example \
    ~/.ai-secrets/ai-gateway.env
 chmod 600 ~/.ai-secrets/ai-gateway.env
 $EDITOR ~/.ai-secrets/ai-gateway.env
@@ -175,15 +176,16 @@ agent-less in all cases.
 
 | Task | Command |
 | --- | --- |
-| See what projects and sandboxes exist | `just ls` (tree: projects, used flavors, live states, web UI URLs, relays, shared files, stale configs) |
+| See what projects and sandboxes exist | `just ls [--stats]` (tree: projects, posture badges, flavors, live states, web UI URLs, relays, shared files, optional CPU/RAM/disk stats) |
 | Open a project for work (stays running) | `just up proj-alpha` — opencode / `just up proj-alpha-dsh` — deepseek / `just up proj-alpha-ch` — chamber / `just up proj-alpha-pi` — pi |
+| Open `-dsh`/`-ch` Web UI in browser | `just open proj-alpha-dsh` / `just open proj-alpha-ch` (auto-auth link or copies UI password) |
 | Get back into it — same container, any day | `just attach proj-alpha` (or `-dsh` / `-ch` / `-pi`) |
 | One-off task in a closed project | `just shell proj-alpha` (refused while that flavor is up) |
-| Restore workspace from auto APFS snapshot | `just rollback proj-alpha [timestamp]` (snapshots taken automatically before `up`/`shell`) |
-| Share a host file or dir read-only into sandbox | `just share proj-alpha <file>` or `just share proj-alpha -r <dir>` (`/mnt/shared-ro`) |
-| Remove shared host files | `just unshare proj-alpha [item]` / `just unshare --all` |
+| Take / diff / restore APFS snapshots | `just snapshot proj-alpha [label]` / `just rollback proj-alpha [--diff <snap> \| <snap> --path <rel>]` |
+| Share host file, dir, or clipboard image ro | `just share proj-alpha <file>` / `-r <dir>` / `--clip` (`/mnt/shared-ro`) |
+| Remove shared host files / clip drops | `just unshare proj-alpha [item]` / `just unshare --clip [--all]` / `just unshare --all` |
 | Print a sandbox's log (web UI password/token) | `just logs proj-alpha-dsh` / `just logs proj-alpha-ch` (add `-f` to follow live) |
-| Inspect or stream gateway audit logs | `just audit [proj-alpha] [-f] [--denied] [--summary]` |
+| Inspect or stream gateway audit logs | `just audit [proj-alpha\|.] [-f --notify] [--denied] [--summary]` |
 | Reach a sandbox port on the Mac | opt-in window (`SANDBOX_PORTS=1` in `.sandbox.env`) or `just expose proj-alpha 3000` |
 | See what's listening / release ports | `just expose proj-alpha` / `just unexpose proj-alpha` / `just unexpose --all` |
 | Keepalive ping for the OpenCode Go plan | `just activate` |
@@ -191,13 +193,13 @@ agent-less in all cases.
 | Refresh agent CLIs | `just bump-agents && just build` |
 | Update gateway keys | `just seed-secrets` |
 | Apply gateway / Web UI proxy route edits | `just gateway-reload` |
-| Health check | `just verify` / `just status` |
+| Health check & sync Mac host copies | `just verify` / `just status [--sync]` |
 | Reset one flavor | `just clean <name>[-dsh|-ch|-pi|-clean]` (keep data) / `just purge <name>[-dsh|-ch|-pi|-clean]` (wipe) |
 | Allow agent to push on a YOLO project | `SANDBOX_ALLOW_GIT_PUSH=1` in `.sandbox.env` + deploy key in `.ai.env` ([SECURITY.md](docs/SECURITY.md#yolo--agent-managed-git-push--merge-from-sandbox)) |
 | Rebuild the VM | `just vm-rebuild` |
 | Custom or second VM name | append it: `just up proj-alpha my-box` — or set `VM_NAME` once in `.just.env` |
 
-*(Once `box` is installed per [HOST-SETUP.md](docs/HOST-SETUP.md), substitute `box` for `just` in any command above from any directory.)*
+*(Once `box` is installed per [HOST-SETUP.md](docs/HOST-SETUP.md), substitute `box` for `just` in any command above from any directory — and when inside `~/ai-projects/<proj>`, `box` infers `<proj>` automatically.)*
 
 The default working mode for real projects: `just up` once — the
 sandbox is a dev machine that stays powered on — `tmux` inside so the
@@ -275,8 +277,15 @@ scripts/seed-secrets.sh  stream gateway keys from the Mac into VM RAM tmpfs
 scripts/gateway-tokens.sh        collect per-project phantom tokens on the Mac
 scripts/gateway-apply-tokens.sh  render /run/ai-gateway/tokens.caddy & reload Caddy gracefully
 scripts/webui-sync.sh    bootstrap ai-webui.service & sync -dsh/-ch routes to Caddy
-scripts/share.sh         stage host files or directories read-only into /mnt/shared-ro
-scripts/unshare.sh       remove ephemerally shared host files from /mnt/shared-ro
+scripts/resolve-project.sh  CWD project/flavor resolver for `box` CLI verbs
+scripts/open.sh          one-click Web UI launcher (`box open`)
+scripts/ls.sh            project tree, posture badges, and `--stats` (`box ls`)
+scripts/status.sh        VM health, host-file drift/sync, Time Machine checks (`box status`)
+scripts/snapshot.sh      APFS CoW snapshots (`box snapshot` + pre-boot auto)
+scripts/rollback.sh      list, `--diff`, `--path` restore, and full rollback (`box rollback`)
+scripts/compose-masks.sh transient MNT_LOCKED `.git/hooks` + `SANDBOX_MASK` Compose override
+scripts/share.sh         stage host files, dirs, or clipboard images (`--clip`) into `/mnt/shared-ro`
+scripts/unshare.sh       remove shared host files or clipboard drops (`--clip [--all]`)
 scripts/audit.sh         inspect or stream scrubbed gateway audit logs (`box audit`)
 scripts/go-keepalive.sh  the OpenCode Go keepalive curl (run by `just activate`)
 docs/                    ARCHITECTURE / BOOTSTRAP / COMMANDS / HOST-SETUP / ROADMAP / UPDATES / SECURITY / RUNBOOK / AGENT-CONFIG / FAQ / ARCHIVE / OPENAI-PLUS

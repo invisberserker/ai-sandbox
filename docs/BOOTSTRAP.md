@@ -22,13 +22,14 @@ web UIs — run inside sandboxes in the VM.
 
 ## 1. Place the repo
 
-The whole stack assumes the repo lives at `~/ai-projects/ai-sandbox`
-(provisioning references it through the VM mount):
+Keep the live `ai-sandbox` control repo outside `~/ai-projects` (recommended:
+`~/dev/ai-sandbox`, mounted read-only into the VM at `/mnt/ai-sandbox-repo`;
+`~/ai-projects/ai-sandbox` also still works if you don't relocate it):
 
 ```bash
-mkdir -p ~/ai-projects
-cp -R /path/to/ai-sandbox ~/ai-projects/ai-sandbox
-cd ~/ai-projects/ai-sandbox
+mkdir -p ~/dev
+cp -R /path/to/ai-sandbox ~/dev/ai-sandbox
+cd ~/dev/ai-sandbox
 ```
 
 ## 2. Create the VM
@@ -81,7 +82,7 @@ OpenCode Go / DeepSeek will fail with 401s until then (loud, by design).
 
 ```bash
 mkdir -p ~/.ai-secrets && chmod 700 ~/.ai-secrets
-cp ~/ai-projects/ai-sandbox/secrets/ai-gateway.env.example \
+cp ~/dev/ai-sandbox/secrets/ai-gateway.env.example \
    ~/.ai-secrets/ai-gateway.env
 chmod 600 ~/.ai-secrets/ai-gateway.env
 $EDITOR ~/.ai-secrets/ai-gateway.env   # OpenCode Go + DeepSeek keys
@@ -107,10 +108,11 @@ gateway, and sync project phantom tokens.
 
 First touch — a one-off session to sanity-check the machinery (once `box`
 is installed per [HOST-SETUP.md](HOST-SETUP.md), you can run `box ...`
-from any directory instead of `cd ~/ai-projects/ai-sandbox && just ...`):
+from any directory — and inside `~/ai-projects/<name>`, `box` infers the
+project name automatically):
 
 ```bash
-cd ~/ai-projects/ai-sandbox
+cd ~/dev/ai-sandbox
 just new proj-alpha
 just shell proj-alpha
 ```
@@ -332,6 +334,6 @@ Notes:
 - Every verb on one page: [COMMANDS.md](COMMANDS.md)
 - Mac ergonomics & `.git` guard (`box` shim, zsh completion): [HOST-SETUP.md](HOST-SETUP.md)
 - Reset one flavor: `just clean <p>[-dsh|-ch|-pi|-clean]` / `just purge <p>[-dsh|-ch|-pi|-clean]`
-- Restore workspace from auto APFS snapshot: `just rollback <p>`
+- Restore workspace from APFS snapshot: `just snapshot <p> [label]` / `just rollback <p> [--diff <snap> | <snap> --path <rel>]`
 - Nuke & pave the VM: `just vm-rebuild`
 - Change VM size: set `cpus`/`memory`/`disk` in `.lima.env`, then `just vm-rebuild`

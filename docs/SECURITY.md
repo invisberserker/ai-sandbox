@@ -11,7 +11,7 @@ containment + credential isolation, not intrusion detection.
 
 | # | Wall | Stops | Doesn't stop |
 | --- | --- | --- | --- |
-| 0 | Scoped virtiofs mounts: the VM sees only `~/ai-projects` (writable) and `~/.config/ai-sandbox-projects` (read-only) | Any access to `~/.ssh`, `~/.aws`, `~/.ai-secrets`, browser profiles, the rest of the Mac filesystem; agents in `/workspace` tampering with `.sandbox.env`/`.ai.env` (resource caps, ports, startup env) | Damage *within* ~/ai-projects — commit often |
+| 0 | Scoped virtiofs mounts: the VM sees only `~/ai-projects` (writable), `~/.config/ai-sandbox-projects` (read-only), and the relocated live `ai-sandbox` repo at `/mnt/ai-sandbox-repo` (read-only) | Any access to `~/.ssh`, `~/.aws`, `~/.ai-secrets`, browser profiles, the rest of the Mac filesystem; agents in `/workspace` tampering with `.sandbox.env`/`.ai.env` (resource caps, ports, startup env) or the live control plane (`Justfile`/`scripts/`) | Damage *within* ~/ai-projects — commit often |
 | 1 | sysbox user namespace: sandbox root = unprivileged UID on the VM; no `privileged:true` anywhere | VM takeover from a sandbox; one sandbox touching another's processes/sockets | Resource abuse (handled by wall 3) |
 | 2 | Private inner dockerd per sandbox | `docker system prune` etc. hitting other projects; sibling-container port collisions | Anything happening *inside* its own docker |
 | 3 | Per-sandbox cgroup ceilings (`cpus`, `mem_limit`, `pids_limit`) + `ulimits.core=0` | One agent starving the shared VM pool; fork bombs; core dumps leaking in-memory tokens/session data | Slow, legal-but-heavy builds |
@@ -221,6 +221,10 @@ apply them via `agent-git-auth` to container-local `/root/.gitconfig`
 only — never `/workspace/.git/config`, so Mac-side commits keep your real
 author identity.
 
+**In-workspace kernel-locked masks (`MNT_LOCKED`):** At container start, `scripts/compose-masks.sh` emits a transient Compose override so outer `dockerd` applies `MNT_LOCKED` bind mounts (un-unmountable even by UID 0 inside Sysbox):
+- **Read-only `.git/hooks`** (`SANDBOX_PROTECT_GIT_META=1`, default on when `.git/` exists): mounts `/workspace/.git/hooks` read-only while keeping `/workspace/.git/config` writable for normal remote/tracking operations. Protects macOS GUI Git clients and IDEs alongside `host/ai-git-guard.zsh`, and blocks accidental `rm -rf .git` via `EBUSY`.
+- **Secret file masking** (`SANDBOX_MASK=default`): bind-mounts `/dev/null` read-only over `.env` / `.env.*` (excluding `.env.example`, `.env.sample`, `.env.template`, `.env.dist`, `.env.schema`) and common secret files (`*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.jks`, `*.keystore`, `*credentials*.json`, `*service-account*.json`). Set `SANDBOX_MASK=none` to disable or `+*.ext` to extend in `.sandbox.env`.
+
 **Mac-side `.git` guard:** Because `/workspace/.git` is writable inside
 sandboxes, install the Mac-side `git` guard and `[includeIf]` config from
 [HOST-SETUP.md](HOST-SETUP.md). It blocks tampered hooks/command keys,
@@ -331,9 +335,7 @@ work than it protects. Ask before giving an agent the keys to exfiltrate
 - **`.git` tampering inside `/workspace`**: mitigated on macOS by the
   `host/ai-git-guard.zsh` wrapper and `[includeIf]` config in
   [HOST-SETUP.md](HOST-SETUP.md).
-- **Never sandbox `ai-sandbox` itself**: `box up ai-sandbox` / `just up
-  ai-sandbox` would let an agent edit `Justfile` and `scripts/`, which
-  run directly on your Mac.
+- **Never sandbox the live `ai-sandbox` control repo**: `box new`/`up`/`shell` refuse if the target directory resolves to the live control repo (`Justfile` and `scripts/`, which run directly on your Mac). Relocate the live checkout outside `~/ai-projects` (e.g. `~/dev/ai-sandbox`, mounted read-only into the VM at `/mnt/ai-sandbox-repo`), and iterate on `ai-sandbox` safely in a separate clone under `~/ai-projects/ai-sandbox-dev` before reviewing and merging on macOS.
 - **virtiofs is writable both ways**: a sandbox trashing `/workspace`
   trashes the Mac copy. Mitigate with git and the automatic APFS
   copy-on-write snapshots (`~/.ai-snapshots/<project>/`, taken before
