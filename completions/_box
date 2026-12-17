@@ -46,7 +46,8 @@ _box_snapshots() {
     [[ -d "$snap_dir" ]] || return 0
     local -a snaps
     local s
-    for s in "$snap_dir"/[0-9](#c8)-[0-9](#c6)(/N); do
+    for s in "$snap_dir"/[0-9](#c8)-[0-9](#c6)*(/N); do
+        [[ "${s:t}" == pre-rollback-* ]] && continue
         snaps+=("${s:t}")
     done
     snaps=(${(Oa)snaps})
@@ -223,12 +224,32 @@ _box() {
                 _box_vms
             fi
             ;;
-        rollback)
+        snapshot)
             if (( CURRENT == 3 )); then
                 _box_projects_bare
-            elif (( CURRENT == 4 )); then
+            fi
+            ;;
+        rollback)
+            if (( CURRENT == 3 )); then
+                local -a flags
+                flags=(
+                    '--diff:diff snapshot against live workspace'
+                    '--path:restore a single relative path'
+                    '--include-git:include .git in --diff'
+                    '--vm:target VM name'
+                )
+                _describe -t flags 'flag' flags
+                _box_projects_bare
+            elif (( CURRENT >= 4 )); then
+                local -a flags
+                flags=(
+                    '--diff:diff snapshot against live workspace'
+                    '--path:restore a single relative path'
+                    '--include-git:include .git in --diff'
+                    '--vm:target VM name'
+                )
+                _describe -t flags 'flag' flags
                 _box_snapshots "${words[3]}"
-            elif (( CURRENT == 5 )); then
                 _box_vms
             fi
             ;;
