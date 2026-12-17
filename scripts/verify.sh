@@ -582,11 +582,12 @@ else
     else
       bad "conc: .git/hooks ro / .git/config rw enforcement"
     fi
-    if [ ! -s "$SMOKE_DIR/.env" ] || [ "$(docker exec "$cid" cat /workspace/.env 2>/dev/null)" != "" ]; then
-      bad "conc: .env secret mask check"
-    elif ! docker exec "$cid" sh -c 'echo x > /workspace/.env' >/dev/null 2>&1 \
-         && [ "$(docker exec "$cid" cat /workspace/test.pem 2>/dev/null)" = "" ] \
-         && [ "$(docker exec "$cid" cat /workspace/.env.example 2>/dev/null)" = "SECRET_TOKEN=example" ]; then
+    if [ "$(cat "$SMOKE_DIR/.env" 2>/dev/null || true)" != "SECRET_TOKEN=real-secret" ]; then
+      bad "conc: .env secret mask check (host smoke fixture missing)"
+    elif docker exec "$cid" sh -c 'test -f /workspace/.env && [ -z "$(cat /workspace/.env)" ] && test -f /workspace/test.pem && [ -z "$(cat /workspace/test.pem)" ]' >/dev/null 2>&1 \
+         && ! docker exec "$cid" sh -c 'echo x > /workspace/.env' >/dev/null 2>&1 \
+         && [ "$(docker exec "$cid" cat /workspace/.env.example 2>/dev/null)" = "SECRET_TOKEN=example" ] \
+         && [ "$(cat "$SMOKE_DIR/.env" 2>/dev/null || true)" = "SECRET_TOKEN=real-secret" ]; then
       ok "conc: SANDBOX_MASK hides .env and test.pem while preserving .env.example"
     else
       bad "conc: SANDBOX_MASK enforcement"

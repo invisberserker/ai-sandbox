@@ -223,7 +223,7 @@ author identity.
 
 **In-workspace kernel-locked masks (`MNT_LOCKED`):** At container start, `scripts/compose-masks.sh` emits a transient Compose override so outer `dockerd` applies `MNT_LOCKED` bind mounts (un-unmountable even by UID 0 inside Sysbox):
 - **Read-only `.git/hooks`** (`SANDBOX_PROTECT_GIT_META=1`, default on when `.git/` exists): mounts `/workspace/.git/hooks` read-only while keeping `/workspace/.git/config` writable for normal remote/tracking operations. Protects macOS GUI Git clients and IDEs alongside `host/ai-git-guard.zsh`, and blocks accidental `rm -rf .git` via `EBUSY`.
-- **Secret file masking** (`SANDBOX_MASK=default`): bind-mounts `/dev/null` read-only over `.env` / `.env.*` (excluding `.env.example`, `.env.sample`, `.env.template`, `.env.dist`, `.env.schema`) and common secret files (`*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.jks`, `*.keystore`, `*credentials*.json`, `*service-account*.json`). Set `SANDBOX_MASK=none` to disable or `+*.ext` to extend in `.sandbox.env`.
+- **Secret file masking** (`SANDBOX_MASK=default`): bind-mounts a read-only 0-byte file over `.env` / `.env.*` (excluding `.env.example`, `.env.sample`, `.env.template`, `.env.dist`, `.env.schema`) and common secret files (`*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.jks`, `*.keystore`, `*credentials*.json`, `*service-account*.json`). Set `SANDBOX_MASK=none` to disable or `+*.ext` to extend in `.sandbox.env`.
 
 **Mac-side `.git` guard:** Because `/workspace/.git` is writable inside
 sandboxes, install the Mac-side `git` guard and `[includeIf]` config from

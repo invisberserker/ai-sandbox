@@ -14,9 +14,9 @@
 #                                while keeping /workspace/.git/config writable
 #   SANDBOX_MASK=default         (default) mask .env* (except example/sample/
 #                                template/dist/schema) & common secret suffixes
-#                                via ro /dev/null; set to 'none' or '0' to
-#                                disable, custom globs to replace, or '+globs'
-#                                to extend defaults
+#                                via a read-only 0-byte regular file; set to
+#                                'none' or '0' to disable, custom globs to
+#                                replace, or '+globs' to extend defaults
 # =============================================================================
 set -euo pipefail
 
@@ -65,7 +65,9 @@ if [ "$protect_git" != "0" ] && [ -d "$proj_dir_mac/.git" ] && [ ! -L "$proj_dir
     fi
 fi
 
-# 2. Sub-workspace secret file masking -> /dev/null (read_only: true)
+# 2. Sub-workspace secret file masking -> read-only 0-byte regular file
+# (Linux MS_RDONLY exempts device nodes like /dev/null from EROFS; a 0-byte
+# regular file enforces EROFS on writes and keeps `[ -f ]` true for tools.)
 use_default_masks=0
 custom_globs=""
 case "$mask_spec" in
@@ -110,6 +112,19 @@ matches_custom_mask() {
     return 1
 }
 
+# Keep an existing 0-byte regular file's inode intact across runs/flavors so
+# concurrent containers holding an active bind mount aren't unlinked underneath.
+empty_file_ready=0
+ensure_empty_file() {
+    [ "$empty_file_ready" = 1 ] && return 0
+    if [ ! -f "$cfg_dir_mac/.ro-empty-file" ] || [ -L "$cfg_dir_mac/.ro-empty-file" ] || [ -s "$cfg_dir_mac/.ro-empty-file" ]; then
+        rm -f "$cfg_dir_mac/.ro-empty-file"
+        : > "$cfg_dir_mac/.ro-empty-file"
+    fi
+    chmod 0444 "$cfg_dir_mac/.ro-empty-file"
+    empty_file_ready=1
+}
+
 if [ "$use_default_masks" = 1 ] || [ -n "$custom_globs" ]; then
     if [ -d "$proj_dir_mac" ]; then
         while IFS= read -r -d '' fpath; do
@@ -127,7 +142,8 @@ if [ "$use_default_masks" = 1 ] || [ -n "$custom_globs" ]; then
                 matched=1
             fi
             if [ "$matched" = 1 ]; then
-                sources+=("/dev/null")
+                ensure_empty_file
+                sources+=("${cfg_dir_vm}/.ro-empty-file")
                 targets+=("/workspace/${rel}")
             fi
         done < <(find -P "$proj_dir_mac" -maxdepth 5 \
