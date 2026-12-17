@@ -1,9 +1,8 @@
 # Host Setup (macOS)
 
 Optional — and recommended — Mac-side ergonomics and hardening outside
-`~/ai-projects/ai-sandbox`. **Copy** these files outside `~/ai-projects`
-rather than symlinking or sourcing directly from the repo, because
-`~/ai-projects` is mounted writable into the Lima VM.
+`~/ai-projects`. **Copy** these files outside `~/ai-projects` rather than
+symlinking or sourcing directly from a writable project tree.
 
 ## 1. `box` CLI shim (run commands from any directory)
 
@@ -52,7 +51,7 @@ Copy the completion file outside `~/ai-projects`:
 
 ```bash
 mkdir -p ~/.zfunc
-cp ~/ai-projects/ai-sandbox/completions/_box ~/.zfunc/_box
+cp ~/dev/ai-sandbox/completions/_box ~/.zfunc/_box
 ```
 
 Add to `~/.zshrc` **before** `compinit` (and include `autoload -Uz
@@ -80,7 +79,7 @@ embedded HTTP(S) credentials in `remote.*.url`. Copy
 
 ```bash
 mkdir -p ~/.config/zsh
-cp ~/ai-projects/ai-sandbox/host/ai-git-guard.zsh ~/.config/zsh/ai-git-guard.zsh
+cp ~/dev/ai-sandbox/host/ai-git-guard.zsh ~/.config/zsh/ai-git-guard.zsh
 ```
 
 Append to `~/.zshrc`:
@@ -107,7 +106,7 @@ belt-and-suspenders guard, copy `host/ai-sandbox.gitconfig`:
 
 ```bash
 mkdir -p ~/.config/git
-cp ~/ai-projects/ai-sandbox/host/ai-sandbox.gitconfig ~/.config/git/ai-sandbox.gitconfig
+cp ~/dev/ai-sandbox/host/ai-sandbox.gitconfig ~/.config/git/ai-sandbox.gitconfig
 ```
 
 Append at the **END** of `~/.gitconfig` (so it overrides earlier global
@@ -131,35 +130,7 @@ check for drift and refresh the installed copies outside `~/ai-projects` in one 
 box status --sync
 ```
 
-(`box status` compares sha256 checksums for all four host copies and checks Time Machine exclusions on `~/.lima` and `~/.ai-snapshots`; `--sync` shows `diff -u` and prompts before overwriting each file.)
-
-## 6. Migration checklist (upgrading an existing install)
-
-Run these once after checking out the hardened configuration:
-
-1. **Update VM mounts and re-seed RAM secrets:**
-   ```bash
-   box vm-up
-   ```
-   Answer `y` when prompted to apply the updated Lima mounts (adds
-   `~/.config/ai-sandbox-projects → /mnt/sandbox-cfg:ro` and drops
-   `/mnt/secrets`; restarts the VM while preserving your Docker volumes).
-2. **Migrate each existing project's `.sandbox.env` / `.ai.env` and generate phantom tokens:**
-   ```bash
-   box new <project>
-   ```
-3. **Reload the gateway & Web UI proxy Caddyfiles and verify:**
-   ```bash
-   box gateway-reload
-   box verify
-   ```
-   (`gateway-reload` also installs and enables `ai-webui.service` on existing VMs.)
-4. **Confirm secret permissions on the Mac:**
-   ```bash
-   chmod 600 ~/.ai-secrets/ai-gateway.env
-   ```
-5. *(Optional)* Remove any leftover on-disk VM secrets copy if you have
-   not run `seed-secrets` yet (`box vm-up` already runs it):
-   ```bash
-   limactl shell ai-box -- sudo rm -f /etc/ai-gateway/secrets.env
-   ```
+(`box status` compares sha256 checksums for all four host copies and checks
+Time Machine exclusions on `~/.lima` and `~/.ai-snapshots`; `--sync` shows
+`diff -u` and prompts before overwriting each file. Note: `box vm-up`
+automatically prompts to migrate older Lima VM mounts.)

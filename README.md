@@ -5,48 +5,41 @@ on your Mac, Docker inside it, and per-flavor sysbox containers where
 agents run wild without touching anything that matters.
 
 ```
-┌─ macOS (Apple Silicon) ──────────────────────────────────────────────┐
-│  ~/ai-projects/<proj>   ~/.config/ai-sandbox-projects/  ~/.ai-secrets│
-│      │ source of truth       │ .sandbox.env / .ai.env     │ real keys│
-│      │ virtiofs (writable)   │ ro share → VM              │ SSH→RAM  │
-│  ┌───▼───────────────────────▼────────────────────────────▼─────┐   │
-│  │ Lima VM "ai-box"  (vz, Ubuntu 24.04, appliance)              │   │
-│  │   outer dockerd ── registry mirror :5000 ── gateway :4000    │   │
-│  │        │ runtime: sysbox-runc (rootless user-ns)             │   │
-│  │   ┌────┴──────────┐  ┌───────────────┐  ┌───────────────┐    │   │
-│  │   │ sandbox proj-a │  │ sandbox proj-b│  │ sandbox ...   │    │   │
-│  │   │ inner dockerd  │  │ inner dockerd │  │               │    │   │
-│  │   │ agent flavors  │  │ agent flavors │  │               │    │   │
-│  │   │ phantom tokens │  │               │  │               │    │   │
-│  │   └───────────────┘  └───────────────┘  └───────────────┘    │   │
-│  └──────────────────────────────────────────────────────────────┘   │
-└──────────────────────────────────────────────────────────────────────┘
+┌─ macOS (Apple Silicon) ─────────────────────────────────────────────────────┐
+│  ~/ai-projects/<proj>   ~/.config/ai-sandbox-projects   ~/dev/ai-sandbox    │
+│      │ source of truth       │ .sandbox.env/.ai.env/shared   │ control repo │
+│      │ virtiofs (rw)         │ virtiofs (ro)                 │ virtiofs (ro)│
+│  ┌───▼───────────────────────▼───────────────────────────────▼──────────┐   │
+│  │ Lima VM "ai-box"  (vz, Ubuntu 24.04; ~/.ai-secrets streamed to RAM)  │   │
+│  │   outer dockerd ─ mirror :5000 ─ gateway :4000 ─ Web UI proxy :4080  │   │
+│  │        │ runtime: sysbox-runc (rootless user-ns)                     │   │
+│  │   ┌────┴──────────┐  ┌───────────────┐  ┌───────────────┐            │   │
+│  │   │ sandbox proj-a │  │ sandbox proj-b│  │ sandbox ...   │            │   │
+│  │   │ inner dockerd  │  │ inner dockerd │  │               │            │   │
+│  │   │ agent flavors  │  │ agent flavors │  │               │            │   │
+│  │   │ phantom tokens │  │               │  │               │            │   │
+│  │   └───────────────┘  └───────────────┘  └───────────────┘            │   │
+│  └──────────────────────────────────────────────────────────────────────┘   │
+└─────────────────────────────────────────────────────────────────────────────┘
 ```
 
 ## Why this shape
 
-- **One VM, many containers** — containers share one kernel, one RAM pool
-  and one image cache; N VMs (Vagrant-style) fragment memory and duplicate
-  everything.
+- **One VM, many containers** — containers share one kernel, one RAM pool,
+  and one image cache; N VMs fragment memory and duplicate everything.
 - **Agents in sysbox containers, never on the VM** — each sandbox is a
-  rootless user-namespace "system container": the agent has real root
-  *inside* (apt install works) with a private docker daemon and network
-  namespace, and maps to an unprivileged UID on the VM. No
-  `privileged: true` anywhere. The VM itself stays agent-less.
-- **Ephemeral by tier** — fresh container OS every `just shell`; source,
-  build caches and inner images persist in per-flavor volumes; the whole
-  VM is reproducible from one YAML.
-- **Keys never enter a sandbox** — for gateway-routed providers, agents
-  hold per-project phantom tokens (`~/.config/ai-sandbox-projects/<proj>`);
-  real keys live on disk only on your Mac and are streamed into VM RAM at
-  boot. A protocol-blind gateway on the VM validates the phantom token,
-  enforces inference-only L7 paths, strips the prefix, swaps in the real
-  key, and writes scrubbed JSON audit logs. It forwards OpenCode Go's
-  OpenAI/Anthropic/Gemini traffic untouched, and DeepSeek's official API
-  untouched. Direct BYOK is the explicit exception (see the OpenCode
-  flavor notes).
+  rootless user-namespace "system container": real root *inside* (apt
+  install works) with a private inner dockerd and network namespace, mapped
+  to an unprivileged UID on the VM. No `privileged: true` anywhere.
+- **Ephemeral by tier** — fresh container OS every `box shell`; source,
+  build caches, and inner images persist in per-flavor volumes; the VM is
+  reproducible from one YAML.
+- **Keys never enter a sandbox** — sandboxes hold per-project phantom tokens;
+  real keys stay on macOS and stream into VM RAM at boot. Caddy enforces
+  inference-only L7 paths, injects the real key in transit, and logs
+  scrubbed JSON audit entries.
 - **Update-friendly** — image layers are ordered by churn so weekly agent
-  CLI bumps rebuild in minutes (`just bump-agents && just build`).
+  CLI bumps rebuild in minutes (`box bump-agents && box build`).
 
 Full rationale, trade-offs and the alternatives that were rejected
 (Docker `sbx`, DinD sidecars on the host daemon, per-project VMs):
@@ -66,69 +59,34 @@ docker) — four carry an agent stack, one carries none:
 | `ai-pi` | `-pi` | Pi coding agent TUI | DeepSeek official (baked default); OpenCode Go available |
 | `ai-whiteboard` | `-clean` | — none — | any, ad-hoc (npx/uv/curl whatever the task needs) |
 
-DeepSeek official is the baked default for `ai-opencode`: the config
-endpoint-overrides the catalog `deepseek` provider onto the same
-`/deepseek` route the dsh flavor uses. OpenCode Go is wired the same way
-via `/opencode-go`; pick either in `/models`, and the gateway swaps the
-dummy for your real key in transit (no second route, no key in the
-sandbox). The dsh flavor gets the same treatment through its web profile:
-its catalog `opencode-go` route rides `/opencode-go` (the image build
-rewrites pi-ai's absolute base URLs onto it), so OpenCode Go is
-selectable in DSH too while the sandbox holds only dummies.
+All four agent flavors route both DeepSeek official (`/deepseek`) and
+OpenCode Go (`/opencode-go`) through the VM gateway with phantom tokens
+and telemetry disabled by posture (see [AGENT-CONFIG.md](docs/AGENT-CONFIG.md)
+for per-CLI wiring, third-party gateway routes, or direct BYOK).
 
-The chamber flavor is the third consumer of the same two routes. It is
-an independent MIT web workspace (openchamber.dev) around the OpenCode
-engine — not a fork — and `@openchamber/web` bundles its matching
-OpenCode server, so one pin (`OPENCHAMBER_VERSION`) governs the whole
-stack. Its engine reads the same baked `opencode.json` endpoint
-overrides, so DeepSeek + OpenCode Go are gateway-routed and dummy-keyed
-exactly like the TUI flavor; browser + PWA + mobile pairing ride on top
-(see GUI ergonomics below). Where `-dsh` gives you DeepSeek's own web
-harness, `-ch` gives you the OpenCode engine with a web face —
-same project dir, same keys posture, pick per project or run both.
-
-The pi flavor is the fourth consumer of the same two routes. Pi
-(earendil-works) is a minimal TUI coding agent whose provider library
-(pi-ai) is the same one DSH rides — but its CLI bundles the model
-catalog into its own build, so the image rewrites the catalog's
-`opencode.ai` base URLs onto `/opencode-go` at build time (per API
-family, like DSH), while DeepSeek rides a baked `models.json` provider
-override. `PI_OFFLINE=1` is pinned for the flavor: online, Pi would
-overlay a fresh pi.dev catalog over the bundled one and silently undo
-the gateway rewrite (see [AGENT-CONFIG.md](docs/AGENT-CONFIG.md) →
-"Flavor: pi").
-
-**Flavors are per-invocation, not per-project**: the flavor is a suffix
-on the project name — `just up proj-alpha` runs the OpenCode sandbox,
-`just up proj-alpha-dsh` the DeepSeek Harness one, `just up
-proj-alpha-ch` the OpenChamber one, `just up proj-alpha-pi` the Pi
-one, `just up proj-alpha-clean` the
-agent-free whiteboard, all mounting the same `~/ai-projects/proj-alpha`
-dir. They coexist as separate compose projects (disjoint containers,
-volumes, networks); `~/.config/ai-sandbox-projects/proj-alpha/.sandbox.env`
-stays one flavor-agnostic file outside the writable workspace.
-
-The OpenCode flavor is also the base harness for third-party providers:
-use OpenCode's native provider catalog with direct BYOK, or add a
-gateway-isolated route if you care about that provider's key. The
-commented route template lives in `gateway/Caddyfile`; step-by-step usage
-and the matching OpenCode provider config are in
-[docs/AGENT-CONFIG.md](docs/AGENT-CONFIG.md).
+**Flavors are per-invocation, not per-project**: add a suffix to the
+project name — `box up proj-alpha` (OpenCode), `box up proj-alpha-dsh`
+(DeepSeek Harness), `box up proj-alpha-ch` (OpenChamber), `box up
+proj-alpha-pi` (Pi), `box up proj-alpha-clean` (whiteboard). All share
+`~/ai-projects/proj-alpha` as separate compose projects with disjoint
+containers, volumes, and networks, governed by one flavor-agnostic
+`~/.config/ai-sandbox-projects/proj-alpha/.sandbox.env`.
 
 ## Quickstart (on the Mac)
 
-See [HOST-SETUP.md](docs/HOST-SETUP.md) to install the `box` CLI shim
-(`~/.dev/box`), zsh completion, and the Mac-side `.git` guard so you can
-run `box ls`, `box up`, etc. from any directory.
+Install the `box` shim (`~/.dev/box`), zsh completion, and Mac-side `.git`
+guard per [HOST-SETUP.md](docs/HOST-SETUP.md). Before installing `box`,
+run `just <cmd>` from inside the repo dir (`~/dev/ai-sandbox`).
 
 ```bash
 brew install lima just
 cp -R <this-repo> ~/dev/ai-sandbox   # outside ~/ai-projects, mounted :ro into VM
 cd ~/dev/ai-sandbox
+install -m 0755 bin/box ~/.dev/box
 
-just vm-up                    # create + provision the VM (first run ~5 min)
-just build                    # build whiteboard/opencode/deepseek/chamber/pi
-just verify                   # smoke tests: VM, images, sandbox semantics, concurrency
+box vm-up                     # create + provision the VM (first run ~5 min)
+box build                     # build whiteboard/opencode/deepseek/chamber/pi
+box verify                    # smoke tests: VM, images, sandbox semantics, concurrency
 
 # wire up your OpenCode Go + DeepSeek official keys
 mkdir -p ~/.ai-secrets && chmod 700 ~/.ai-secrets
@@ -136,119 +94,76 @@ cp ~/dev/ai-sandbox/secrets/ai-gateway.env.example \
    ~/.ai-secrets/ai-gateway.env
 chmod 600 ~/.ai-secrets/ai-gateway.env
 $EDITOR ~/.ai-secrets/ai-gateway.env
-just seed-secrets
+box seed-secrets
 
 # OpenCode TUI sandbox
-just new proj-alpha
-just up proj-alpha            # then re-enter any day: just attach proj-alpha
+box new proj-alpha
+box up proj-alpha             # then re-enter any day: box attach proj-alpha
 
-# DeepSeek Harness web UI — another flavor on the SAME project dir
-just up proj-alpha-dsh        # prints http://proj-alpha-dsh.localhost:4080
+# DeepSeek Harness / OpenChamber web UIs — open directly with `box open`
+box up proj-alpha-dsh && box open proj-alpha-dsh
+box up proj-alpha-ch  && box open proj-alpha-ch
 
-# OpenChamber web workspace (OpenCode engine) — another agent flavor
-just up proj-alpha-ch         # prints http://proj-alpha-ch.localhost:4080 + password hint
-
-# Pi TUI — same project dir again; run `pi` after attach/shell
-just up proj-alpha-pi
+# Pi TUI — same project dir; run `pi` after attach/shell
+box up proj-alpha-pi
 ```
 
-The VM is named `ai-box` by default. Prefer your own name? Name it at
-creation and keep passing it — `just vm-up my-box`, then `just build
-my-box`, `just shell proj-alpha my-box` — or make it the standing
-default: `cp .just.env.example .just.env` and set `VM_NAME=my-box`
-(auto-loaded by every `just` command). A dedicated guest **user** (not
-your macOS username) or different sizing: `cp .lima.env.example
-.lima.env` and set e.g. `user.name=boxer` — applied at VM creation;
-`just vm-rebuild` to change. Either way, every VM-touching command
-takes the name as its trailing argument
-([COMMANDS.md](docs/COMMANDS.md)).
+The VM is named `ai-box` by default. Pass another name as the trailing
+argument (`box vm-up my-box`, `box build my-box`), or set `VM_NAME=my-box`
+in `.just.env` (template: `.just.env.example`). VM guest user/sizing
+lives in `.lima.env` (template: `.lima.env.example`, applied at creation;
+see [COMMANDS.md](docs/COMMANDS.md)).
 
-Inside an OpenCode sandbox you land in `/workspace` (the project dir,
-live-synced from the Mac) with `opencode` and every toolchain on PATH.
-`docker` / `docker compose` work against the sandbox's private daemon.
-The DSH and chamber flavors start their web UIs inside the same kind of
-sandbox and are fronted by the VM-side Caddy Web UI proxy (`ai-webui`);
-open the printed `http://<proj>-dsh.localhost:4080` or
-`http://<proj>-ch.localhost:4080` URL in your Mac browser. The VM stays
-agent-less in all cases.
+Inside a TUI sandbox you land in `/workspace` with every toolchain on PATH
+and a private inner `dockerd`. The `-dsh` and `-ch` web UIs run inside
+their sandboxes and are proxied on `:4080` (`http://<proj>-dsh.localhost:4080`,
+`http://<proj>-ch.localhost:4080`); `box open` handles auth/passwords and
+launches your Mac browser. The VM stays agent-less in all cases.
 
 ## Daily use
 
+*(Inside `~/ai-projects/<proj>`, `box` infers `<proj>` automatically.)*
+
 | Task | Command |
 | --- | --- |
-| See what projects and sandboxes exist | `just ls [--stats]` (tree: projects, posture badges, flavors, live states, web UI URLs, relays, shared files, optional CPU/RAM/disk stats) |
-| Open a project for work (stays running) | `just up proj-alpha` — opencode / `just up proj-alpha-dsh` — deepseek / `just up proj-alpha-ch` — chamber / `just up proj-alpha-pi` — pi |
-| Open `-dsh`/`-ch` Web UI in browser | `just open proj-alpha-dsh` / `just open proj-alpha-ch` (auto-auth link or copies UI password) |
-| Get back into it — same container, any day | `just attach proj-alpha` (or `-dsh` / `-ch` / `-pi`) |
-| One-off task in a closed project | `just shell proj-alpha` (refused while that flavor is up) |
-| Take / diff / restore APFS snapshots | `just snapshot proj-alpha [label]` / `just rollback proj-alpha [--diff <snap> \| <snap> --path <rel>]` |
-| Share host file, dir, or clipboard image ro | `just share proj-alpha <file>` / `-r <dir>` / `--clip` (`/mnt/shared-ro`) |
-| Remove shared host files / clip drops | `just unshare proj-alpha [item]` / `just unshare --clip [--all]` / `just unshare --all` |
-| Print a sandbox's log (web UI password/token) | `just logs proj-alpha-dsh` / `just logs proj-alpha-ch` (add `-f` to follow live) |
-| Inspect or stream gateway audit logs | `just audit [proj-alpha\|.] [-f --notify] [--denied] [--summary]` |
-| Reach a sandbox port on the Mac | opt-in window (`SANDBOX_PORTS=1` in `.sandbox.env`) or `just expose proj-alpha 3000` |
-| See what's listening / release ports | `just expose proj-alpha` / `just unexpose proj-alpha` / `just unexpose --all` |
-| Keepalive ping for the OpenCode Go plan | `just activate` |
-| New project | `just new <name>` |
-| Refresh agent CLIs | `just bump-agents && just build` |
-| Update gateway keys | `just seed-secrets` |
-| Apply gateway / Web UI proxy route edits | `just gateway-reload` |
-| Health check & sync Mac host copies | `just verify` / `just status [--sync]` |
-| Reset one flavor | `just clean <name>[-dsh|-ch|-pi|-clean]` (keep data) / `just purge <name>[-dsh|-ch|-pi|-clean]` (wipe) |
-| Allow agent to push on a YOLO project | `SANDBOX_ALLOW_GIT_PUSH=1` in `.sandbox.env` + deploy key in `.ai.env` ([SECURITY.md](docs/SECURITY.md#yolo--agent-managed-git-push--merge-from-sandbox)) |
-| Rebuild the VM | `just vm-rebuild` |
-| Custom or second VM name | append it: `just up proj-alpha my-box` — or set `VM_NAME` once in `.just.env` |
+| See projects, states & posture | `box ls [--stats]` (`--stats` adds CPU/RAM, volume sizes, VM disk) |
+| Start persistent sandbox | `box up [proj\|-flavor]` (`-dsh`, `-ch`, `-pi`, `-clean`, or bare) |
+| Open `-dsh`/`-ch` Web UI in browser | `box open [proj\|-dsh\|-ch]` (auto-auth link or copies UI password) |
+| Attach to running sandbox | `box attach [proj\|-flavor]` |
+| One-off task in closed project | `box shell [proj\|-flavor]` (refused while that flavor is up) |
+| Take / diff / restore APFS snapshots | `box snapshot [proj] [label]` / `box rollback [proj] [--diff <snap> \| <snap> --path <rel>]` |
+| Share host file, dir, or clipboard image ro | `box share [proj] <file>` / `-r <dir>` / `--clip` (`/mnt/shared-ro`) |
+| Remove shared host files / clip drops | `box unshare [proj] [item]` / `box unshare --clip [--all]` / `box unshare --all` |
+| Print or follow sandbox logs | `box logs [proj\|-flavor] [-f]` |
+| Inspect or stream gateway audit logs | `box audit [proj\|.] [-f --notify] [--denied] [--summary]` |
+| Reach sandbox ports on Mac | `SANDBOX_PORTS=1` window in `.sandbox.env` or `box expose [proj] <port>` |
+| See listeners / release port relays | `box expose [proj]` / `box unexpose [proj]` / `box unexpose --all` |
+| Keepalive ping for OpenCode Go | `box activate` |
+| New project | `box new <name>` |
+| Refresh agent CLIs | `box bump-agents && box build` |
+| Update gateway keys | `box seed-secrets` |
+| Apply gateway / Web UI proxy route edits | `box gateway-reload` |
+| Health check & sync Mac host copies | `box verify` / `box status [--sync]` |
+| Reset one flavor | `box clean <name>[-flavor]` (keep volumes) / `box purge <name>[-flavor]` (wipe) |
+| Allow agent git push (YOLO) | `SANDBOX_ALLOW_GIT_PUSH=1` in `.sandbox.env` + deploy key in `.ai.env` ([SECURITY.md](docs/SECURITY.md#yolo--agent-managed-git-push--merge-from-sandbox)) |
+| Rebuild the VM | `box vm-rebuild` |
 
-*(Once `box` is installed per [HOST-SETUP.md](docs/HOST-SETUP.md), substitute `box` for `just` in any command above from any directory — and when inside `~/ai-projects/<proj>`, `box` infers `<proj>` automatically.)*
-
-The default working mode for real projects: `just up` once — the
-sandbox is a dev machine that stays powered on — `tmux` inside so the
-TUI survives detach, and `just attach` whenever you return, even days
-later. `just shell` is the one-off verb for closed projects: quick
-task, exit, container gone. Volumes — including OpenCode's session
-history — persist either way.
-
-Every verb — arguments, defaults, prompts, and which to pick when two
-look similar — is documented in the command reference:
+The everyday workflow is `box up` once (keep `tmux` + dev servers alive
+across days) and `box attach` whenever you return; `box shell` is for
+closed-project one-offs. Volumes persist either way. Full reference:
 [COMMANDS.md](docs/COMMANDS.md).
 
 ## GUI ergonomics
 
-- **DeepSeek Harness is a web app** — it runs inside the sandbox, fronted
-  by the VM-side Caddy Web UI proxy at `http://<proj>-dsh.localhost:4080`.
-  This is a first-class mode, not a workaround.
-- **OpenChamber is a web app too** — same shape, OpenCode engine: the
-  `-ch` flavor serves the OpenChamber workspace (a PWA — the browser's
-  "Install" address-bar option works over localhost) at
-  `http://<proj>-ch.localhost:4080`. The launcher prints the UI password on
-  every boot (`just logs <p>-ch`); set `CHAMBER_UI_PASSWORD` in
-  `.sandbox.env` for a stable one. Its mobile app pairs with the deployed
-  instance through OpenChamber's **outbound, end-to-end-encrypted relay**
-  (Settings → Remote Instances → Add a device → "Anywhere" scope) — the
-  sandbox keeps only an outbound connection, the relay can't read session
-  content, and per-device tokens are revocable. Direct same-Wi-Fi pairing
-  doesn't exist behind the Lima VM's NAT — the relay is the intended path.
-- **OpenCode is a TUI** — run it natively over ssh + tmux. That is its
-  intended form. Its own browser access exists if you want it once in a
-  while: inside the sandbox, `opencode service set hostname 0.0.0.0`,
-  then from the Mac `just expose <p> 49374`, then `opencode pair --url
-  http://localhost:49374` prints one-time links (plus a QR for the phone —
-  `pair --remote` pairs from anywhere through OpenTunnel). The web client
-  is OpenCode's own app — fine for steering/approving, but the TUI flavor
-  has no equivalent of OpenChamber's workspace features; that's what
-  `-ch` is for.
-- **Web UIs just work** — anything the agent serves on a port (vite,
-  storybook, API docs) reaches your Mac's localhost via the opt-in window
-  (`SANDBOX_PORTS=1` + `PORT_BASE`/`PORT_BASE_END` in the project's
-  `.sandbox.env`, merged by `just up`) or `just expose <name> <port>`.
-  See docs/RUNBOOK.md → "Two network layers".
-- **IDE / agent-GUI** — VS Code or Cursor on the Mac **attaches into the
-  running sandbox container** (Dev Containers → Attach to Running
-  Container, over a docker context pointing at the VM). IDE extensions
-  then run inside the sandbox and reuse the baked CLIs + gateway wiring.
-  Provider *web* GUIs that run agents in their clouds bypass your sandbox
-  and keys entirely.
-  Full setup: [BOOTSTRAP.md](docs/BOOTSTRAP.md) §IDEs & agent GUIs.
+- **DSH (`-dsh`) & OpenChamber (`-ch`) web UIs** run inside their
+  sandboxes behind Caddy on `:4080`; run `box open <proj>-dsh` or
+  `box open <proj>-ch` to launch directly (OpenChamber is a PWA and also
+  supports mobile pairing via its outbound end-to-end-encrypted relay).
+- **OpenCode / Pi TUIs** run natively inside the sandbox (use `tmux` for
+  long sessions; OpenCode also supports `opencode pair --remote` if needed).
+- **Dev servers & IDEs** — expose app ports via `SANDBOX_PORTS=1` or
+  `box expose`, and attach VS Code / Cursor directly into the running
+  container ([BOOTSTRAP.md](docs/BOOTSTRAP.md#ides--agent-guis-from-the-mac)).
 
 ## Repo map
 
@@ -287,7 +202,8 @@ scripts/compose-masks.sh transient MNT_LOCKED `.git/hooks` + `SANDBOX_MASK` Comp
 scripts/share.sh         stage host files, dirs, or clipboard images (`--clip`) into `/mnt/shared-ro`
 scripts/unshare.sh       remove shared host files or clipboard drops (`--clip [--all]`)
 scripts/audit.sh         inspect or stream scrubbed gateway audit logs (`box audit`)
-scripts/go-keepalive.sh  the OpenCode Go keepalive curl (run by `just activate`)
+scripts/help.sh          grouped CLI reference printed by `box --list`
+scripts/go-keepalive.sh  the OpenCode Go keepalive curl (run by `box activate`)
 docs/                    ARCHITECTURE / BOOTSTRAP / COMMANDS / HOST-SETUP / ROADMAP / UPDATES / SECURITY / RUNBOOK / AGENT-CONFIG / FAQ / ARCHIVE / OPENAI-PLUS
 ```
 

@@ -1,8 +1,9 @@
 # Bootstrap
 
-From bare Mac to first sandbox session. Commands run **on the Mac**
-unless a line says otherwise. Agents — including the DSH and OpenChamber
-web UIs — run inside sandboxes in the VM.
+From bare Mac to first sandbox session. Commands run **on the Mac** unless
+noted (`box` after installing the shim in [HOST-SETUP.md](HOST-SETUP.md),
+or `just` from `~/dev/ai-sandbox` before then). Agents — including `-dsh`
+and `-ch` web UIs — run inside sandboxes in the VM.
 
 ## 0. Prerequisites
 
@@ -35,50 +36,30 @@ cd ~/dev/ai-sandbox
 ## 2. Create the VM
 
 ```bash
-just vm-up
+box vm-up
 ```
 
-This runs `limactl start --name=ai-box vm/ai-box.yaml`: downloads the
-Ubuntu 24.04 arm64 cloud image, boots it under vz, runs the seven
-provisioning steps (packages → kernel pin → docker-ce → sysbox → registry
-mirror → credential gateway → VM DNS resolver), streams `~/.ai-secrets`
-into VM RAM, and syncs per-project phantom tokens. Lima blocks until the
-probes pass — a failed probe is a loud failure at boot, not a mystery
-later. First run: ~5 min.
-
-Want the VM under a different name? `just vm-up my-box` — then keep
-passing it (`just build my-box`, `just shell proj-a my-box`), or make
-it standing: `cp .just.env.example .just.env` and set `VM_NAME=my-box`
-there (auto-loaded by every `just` command, gitignored). A dedicated
-guest **user** (not your macOS username) or custom sizing:
-`cp .lima.env.example .lima.env` — applied at VM creation
-(`just vm-rebuild` to change). Every VM-touching command works the
-same way.
+Creates and provisions `ai-box` (~5 min first run: packages → kernel pin →
+docker-ce → sysbox → mirror → gateway → DNS), streams `~/.ai-secrets` into
+VM RAM, and syncs phantom tokens. Custom VM name: `box vm-up my-box` (or
+`VM_NAME=my-box` in `.just.env`). Custom guest user or sizing: `.lima.env`
+(`.lima.env.example`, creation-time only).
 
 Verify the appliance:
 
 ```bash
-just vm-shell          # poke around; exit with `exit`
-docker info | grep -A3 Runtimes   # inside the VM: sysbox-runc present
+box vm-shell
+docker info | grep -A3 Runtimes   # inside VM: sysbox-runc present
 ```
 
 ## 3. Build the images
 
 ```bash
-just build             # the five flavors: whiteboard, opencode, deepseek, chamber, pi
-just verify            # full smoke test — everything below should PASS
+box build              # whiteboard, opencode, deepseek, chamber, pi
+box verify             # VM, images, gateway, sysbox & five-flavor smoke tests
 ```
 
-`verify` checks the VM services, all five images (OpenCode, dsh,
-chamber, pi, and the agent-free whiteboard), the shared toolchains
-(node/tsc, rust, go, python-via-uv), the gateway routes, boots one real
-sysbox sandbox to prove the inner dockerd + isolation semantics, then
-runs all five flavors of one dir concurrently to prove the suffix model.
-
 ## 4. Secrets (do once)
-
-The gateway runs with placeholder keys until you do this; agent requests to
-OpenCode Go / DeepSeek will fail with 401s until then (loud, by design).
 
 ```bash
 mkdir -p ~/.ai-secrets && chmod 700 ~/.ai-secrets
@@ -86,35 +67,23 @@ cp ~/dev/ai-sandbox/secrets/ai-gateway.env.example \
    ~/.ai-secrets/ai-gateway.env
 chmod 600 ~/.ai-secrets/ai-gateway.env
 $EDITOR ~/.ai-secrets/ai-gateway.env   # OpenCode Go + DeepSeek keys
-just seed-secrets
+box seed-secrets
 ```
 
-For gateway-routed providers, the keys now exist in exactly one file on
-the Mac — outside `~/ai-projects` and never mounted into the VM.
-`just vm-up` and `just seed-secrets` stream them into RAM-only tmpfs
-(`/run/ai-gateway/secrets.env`, `0600` `root:root`) inside the VM. If
-the VM is ever started outside `just vm-up`, keys stay absent in RAM
-(provider requests fail loudly with 401) until `just seed-secrets` runs.
-Sandboxes never see any real key file. Direct BYOK keys (OpenCode
-third-party providers) are the explicit exception.
-
-After editing gateway *routes* (not keys), run `just gateway-reload` to
-copy the repo Caddyfile to the VM, validate it, gracefully reload the
-gateway, and sync project phantom tokens.
+Real keys stay on your Mac and in VM RAM (`/run/ai-gateway/secrets.env`,
+`0600` tmpfs), never on VM disk or inside sandboxes. After editing gateway
+*routes*, run `box gateway-reload`.
 
 ## 5. First sandbox
 
 ### OpenCode TUI
 
-First touch — a one-off session to sanity-check the machinery (once `box`
-is installed per [HOST-SETUP.md](HOST-SETUP.md), you can run `box ...`
-from any directory — and inside `~/ai-projects/<name>`, `box` infers the
-project name automatically):
+One-off sanity check (install `box` per [HOST-SETUP.md](HOST-SETUP.md) so
+`box ...` works anywhere and infers `<proj>` inside `~/ai-projects/<proj>`):
 
 ```bash
-cd ~/dev/ai-sandbox
-just new proj-alpha
-just shell proj-alpha
+box new proj-alpha
+box shell proj-alpha
 ```
 
 You land in `/workspace` (= `~/ai-projects/proj-alpha` on the Mac,
@@ -135,151 +104,90 @@ stays powered on, so the live context (running TUI, tmux, dev servers)
 accumulates across days and project switches:
 
 ```bash
-just up proj-alpha        # project "open": sandbox runs in the background
-just attach proj-alpha   # tmux new -A -s agent; opencode; Ctrl-b d; exit
-just attach proj-alpha   # two days later — tmux attach -t agent: still there
+box up proj-alpha        # start persistent background sandbox
+box attach proj-alpha    # attach; `attach` alias enters tmux; Ctrl-b d; exit
+box attach proj-alpha    # days later — still running
 ```
 
-Start the TUI inside either mode with `opencode` (provider wiring:
-[AGENT-CONFIG.md](AGENT-CONFIG.md)); the baked `attach` alias
-(tmux create-or-attach) is the habit that makes the TUI survive
-detach. `Ctrl-b d` leaves it running — which is also what lets an
-agent keep WORKING while you're away: kick off a long task, detach,
-switch projects, and come back to progress, not a checkpoint.
-
-`just clean proj-alpha` closes the project when you want it off: the
-live processes die, but the volumes persist — source caches, inner
-images, OpenCode config/auth, and its session history under
-`~/.local/share/opencode` — so a past conversation can be resumed
-from the TUI instead of re-primed from scratch. `just shell` remains
-the one-off verb: a short, well-defined task in a closed project — a
-quick edit, an inspection, asking an agent for a dad joke — fresh
-container in, gone at exit. (Never `shell` into a flavor that's already
-`up` — the recipe refuses; see [COMMANDS.md](COMMANDS.md).)
+`box clean proj-alpha` stops the container while keeping volumes (caches,
+inner images, OpenCode session history under `~/.local/share/opencode`).
+`box shell` is for one-offs in closed projects (refused while that flavor
+is `up`; see [COMMANDS.md](COMMANDS.md)).
 
 ### DeepSeek Harness web UI
 
 ```bash
-just new dsh-proj
-just up dsh-proj-dsh      # prints http://dsh-proj-dsh.localhost:4080
+box new dsh-proj
+box up dsh-proj-dsh      # starts http://dsh-proj-dsh.localhost:4080
+box open dsh-proj-dsh    # extracts token link & opens browser
 ```
-
-Open the URL in a macOS browser. The UI runs inside the sysbox sandbox
-and is routed by the VM-side Caddy Web UI proxy (`ai-webui.service`);
-the VM stays agent-less. See [AGENT-CONFIG.md](AGENT-CONFIG.md) for the
-DSH model wiring.
 
 ### OpenChamber web workspace (OpenCode engine)
 
 ```bash
-just new chamber-proj
-just up chamber-proj-ch   # prints http://chamber-proj-ch.localhost:4080 + password hint
+box new chamber-proj
+box up chamber-proj-ch   # starts http://chamber-proj-ch.localhost:4080
+box open chamber-proj-ch # copies boot password to clipboard & opens browser
 ```
 
-Same web-app shape, OpenCode engine: an independent MIT workspace
-(bundled server, PWA, mobile pairing through an end-to-end-encrypted
-outbound relay) wired to the same two gateway routes. The UI password
-is printed on every boot (`just logs <p>-ch`) or fixed via
-`CHAMBER_UI_PASSWORD`. See [AGENT-CONFIG.md](AGENT-CONFIG.md) → Flavor:
-chamber.
+See [AGENT-CONFIG.md](AGENT-CONFIG.md) for `-dsh` / `-ch` details.
 
 ### Pi coding agent TUI
 
 ```bash
-just new pi-proj
-just up pi-proj-pi           # TUI flavor like opencode — no URL printed
-just attach pi-proj-pi       # then run: pi
+box new pi-proj
+box up pi-proj-pi
+box attach pi-proj-pi    # then run: pi
 ```
 
-Same TUI shape as the opencode flavor, wired to the same two gateway
-routes (DeepSeek by baked `models.json` override; OpenCode Go by a
-build-time rewrite of Pi's bundled model catalog). Sessions persist on
-the flavor's `pi-home` volume. See [AGENT-CONFIG.md](AGENT-CONFIG.md) →
+Sessions persist on `pi-home`. See [AGENT-CONFIG.md](AGENT-CONFIG.md) →
 Flavor: pi.
 
 ### Whiteboard (no agent CLI)
 
 ```bash
-just new tools-proj
-just up tools-proj-clean   # ai-whiteboard: toolchains + inner docker, no agent
+box new tools-proj
+box up tools-proj-clean  # toolchains + inner docker, no baked agent
 ```
-
-Use this for ad-hoc commands (`npx`, `uv tool run`, `curl`, a custom
-install) without a baked agent. It has the same full toolchain set as the
-four agent flavors.
 
 ## 6. Wiring a real repo
 
-`just new` ensures `~/ai-projects/<name>` exists and writes
-`~/.config/ai-sandbox-projects/<name>/.sandbox.env` — outside the
-writable workspace so it is safe on an existing checkout and untouchable
-by agents inside `/workspace` (re-running `just new` on an older repo
-also migrates any legacy in-workspace `.sandbox.env`/`.ai.env` files):
+`box new` ensures `~/ai-projects/<name>` exists and writes
+`~/.config/ai-sandbox-projects/<name>/.sandbox.env` outside writable
+`/workspace`:
 
 ```bash
 git clone <url> ~/ai-projects/my-app
-just new my-app                # creates ~/.config/ai-sandbox-projects/my-app/.sandbox.env
-just shell my-app
+box new my-app
+box shell my-app
 ```
 
-The knobs file lives outside your repo and is deliberately **not**
-`.env`. Your repo probably has its own `.env` (the standard dotenv
-convention) — the sandbox never reads it, and your app never reads the
-sandbox's. Three files, three different consumers, no merging:
+Three config files, zero overlap:
 
-| File | Where it lives | Who reads it | Enters the sandbox? |
+| File | Where it lives | Who reads it | Enters sandbox? |
 | --- | --- | --- | --- |
-| `.env` | `~/ai-projects/<name>/` | your application only | only if your app loads it |
-| `.sandbox.env` | `~/.config/ai-sandbox-projects/<name>/` | docker compose (via `--env-file` on `/mnt/sandbox-cfg:ro`) | not as a file — compose only substitutes its `${VAR}` placeholders when rendering the config; a value enters only where the compose files interpolate it into `environment:` (e.g. `DSH_TRUSTED_HOSTS` in the dsh override, `CHAMBER_UI_PASSWORD` in the chamber override) |
-| `.ai.env` | `~/.config/ai-sandbox-projects/<name>/` | compose `env_file` block (via `/mnt/sandbox-cfg:ro`) | yes — every line is injected into the container at start |
+| `.env` | `~/ai-projects/<name>/` | your app only | masked empty by `SANDBOX_MASK=default` unless opted out |
+| `.sandbox.env` | `~/.config/ai-sandbox-projects/<name>/` | docker compose (`--env-file`) | only explicit `${VAR}` interpolations (`DSH_TRUSTED_HOSTS`, `CHAMBER_UI_PASSWORD`, phantom tokens) |
+| `.ai.env` | `~/.config/ai-sandbox-projects/<name>/` | compose `env_file` | yes (all lines; template: `sandbox/ai.env.example`) |
 
-When you do want a `.ai.env` — entrypoint knobs, tool env, proxy vars,
-or the dummy key for an extra gateway route — copy
-`sandbox/ai.env.example` into `~/.config/ai-sandbox-projects/<name>/.ai.env`;
-it includes the full recipe for putting a third-party provider behind the
-gateway. Remove unused project configs from
-`~/.config/ai-sandbox-projects/<name>` when you delete a project (`just ls`
-flags stale config directories automatically).
+Git by default: `.git/hooks` is mounted read-only (`SANDBOX_PROTECT_GIT_META=1`),
+and sandboxes commit locally while you verify and push from macOS (install
+the Mac-side `.git` guard in [HOST-SETUP.md](HOST-SETUP.md)). For YOLO
+agent pushes, see [SECURITY.md](SECURITY.md) → "Git auth".
 
-Git by default: the sandbox commits, you push from the Mac — install the
-Mac-side `.git` guard and `[includeIf]` config in
-[HOST-SETUP.md](HOST-SETUP.md) so an agent cannot tamper with `.git/hooks`
-or `.git/config` to execute commands on your Mac. For projects you
-offload completely — the agent commits AND pushes with its own dedicated
-key, no per-diff review — the recipe is in `sandbox/ai.env.example` and
-[SECURITY.md](SECURITY.md) → "Git auth" (one `.ai.env` line; per-repo
-deploy key recommended over an account key).
+## 7. Ports to the Mac (when you need them)
 
-Or clone straight into the tree: `git clone <url> ~/ai-projects/my-app`,
-then `just new my-app` as above.
-
-## 7. Ports to the Mac (web UIs, dev servers) — when you need them
-
-For known, contiguous dev ports, opt into a window in the project's
-`.sandbox.env` and run the sandbox in long mode:
+Opt into a contiguous window in `.sandbox.env` (`SANDBOX_PORTS=1` +
+`PORT_BASE` / `PORT_BASE_END`, or `DSH_PORT_BASE` / `CHAMBER_PORT_BASE`)
+for `box up`:
 
 ```bash
-# in ~/.config/ai-sandbox-projects/proj-alpha/.sandbox.env
-SANDBOX_PORTS=1
-PORT_BASE=5173
-PORT_BASE_END=5199
+box up proj-alpha && box attach proj-alpha
 ```
 
-```bash
-just up proj-alpha
-just attach proj-alpha
-```
-
-Mac `localhost:N` maps to sandbox port N. The `-dsh` and `-ch`
-flavors use their own `DSH_PORT_BASE` / `CHAMBER_PORT_BASE` windows
-(also only when `SANDBOX_PORTS=1`); the `-pi` flavor, like the bare one,
-uses the plain `PORT_BASE` window. For one-off or
-scattered ports — or a live `just shell` session — use a relay instead:
-`just expose proj-alpha 3000` (LEFT = Mac port, RIGHT = sandbox port);
-`just expose proj-alpha` lists listeners, and `just unexpose` releases.
-
-Read [RUNBOOK.md](RUNBOOK.md#two-network-layers) before inventing port
-schemes — two layers of forwarding are involved.
+For one-off ports (or `box shell`), run `box expose proj-alpha 3000`
+(`box expose proj-alpha` lists listeners; `box unexpose` releases). See
+[RUNBOOK.md](RUNBOOK.md#two-network-layers).
 
 ## IDEs & agent GUIs from the Mac
 
@@ -308,32 +216,21 @@ Per project (sandbox must be RUNNING for attach — use `up`, with the
 `-dsh` suffix for the DeepSeek flavor):
 
 ```bash
-just up proj-alpha          # sandbox runs in the background
-# VS Code: Dev Containers → "Attach to Running Container..." → select
-# ai-box context → the proj-alpha agent container.
+box up proj-alpha           # sandbox runs in the background
+# VS Code: Dev Containers → "Attach to Running Container..." → ai-box context
 ```
 
 Notes:
-
-- Pick the `ai-box` docker context in VS Code's Docker view if attach
-  lists nothing.
-- VS Code server + extensions persist on the `vscode-server` volume, so
-  re-attaching after container resets is quick.
-- Terminal purists: `just attach proj-alpha` gives a plain shell into the
-  same running sandbox (tmux lives there too).
-- **Remote-SSH into `lima-ai-box` directly** is fine for VM-level poking
-  (logs, docker, mirror) — but don't run agents there: outside the
-  sandbox, on the VM's global OS, is exactly where agents must not be.
-- Cursor works the same way (Remote-SSH / container attach are inherited
-  from its VS Code base).
+- Pick the `ai-box` docker context in VS Code's Docker view; `vscode-server`
+  persists across container resets.
+- Terminal purists: `box attach proj-alpha`. Never run agents via Remote-SSH
+  directly into `lima-ai-box`.
 
 ## Day-2 short list
 
-- Weekly: `just bump-agents && just build && just verify`
-- Something's off: `just verify`, then [RUNBOOK.md](RUNBOOK.md)
-- Every verb on one page: [COMMANDS.md](COMMANDS.md)
-- Mac ergonomics & `.git` guard (`box` shim, zsh completion): [HOST-SETUP.md](HOST-SETUP.md)
-- Reset one flavor: `just clean <p>[-dsh|-ch|-pi|-clean]` / `just purge <p>[-dsh|-ch|-pi|-clean]`
-- Restore workspace from APFS snapshot: `just snapshot <p> [label]` / `just rollback <p> [--diff <snap> | <snap> --path <rel>]`
-- Nuke & pave the VM: `just vm-rebuild`
-- Change VM size: set `cpus`/`memory`/`disk` in `.lima.env`, then `just vm-rebuild`
+- Weekly: `box bump-agents && box build && box verify`
+- Health / sync host copies: `box verify`, `box status [--sync]`
+- Reference & Mac hardening: [COMMANDS.md](COMMANDS.md), [HOST-SETUP.md](HOST-SETUP.md), [RUNBOOK.md](RUNBOOK.md)
+- Reset one flavor: `box clean <p>[-flavor]` / `box purge <p>[-flavor]`
+- Snapshots: `box snapshot <p> [label]` / `box rollback <p> [--diff <snap> | <snap> --path <rel>]`
+- Rebuild VM: `box vm-rebuild` (sizing in `.lima.env`)

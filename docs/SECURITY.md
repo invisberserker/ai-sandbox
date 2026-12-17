@@ -55,7 +55,7 @@ Properties (for gateway-routed providers):
   `GET`/`POST` under `/opencode-go/inference/go/*`; `/deepseek/*` forwards
   only `GET`/`POST` under `/v1/*`, `/beta/*`, `/anthropic/*` (account/billing
   endpoints like `/user/balance` return `403`).
-- **Per-project phantom tokens + route toggles**: `just new` generates
+- **Per-project phantom tokens + route toggles**: `box new` generates
   project-scoped `SANDBOX_OPENCODE_TOKEN` and `SANDBOX_DEEPSEEK_TOKEN`
   values in `~/.config/ai-sandbox-projects/<project>/.sandbox.env` and
   auto-syncs them to `/run/ai-gateway/tokens.caddy` (gracefully reloaded
@@ -72,7 +72,7 @@ Properties (for gateway-routed providers):
   — a misconfigured CLI fails loudly instead of quietly bypassing.
 - Real keys exist on disk ONLY on the Mac at
   `~/.ai-secrets/ai-gateway.env` (`0600`, outside any repo and never
-  mounted into the VM). `just vm-up` and `just seed-secrets` stream them
+  mounted into the VM). `box vm-up` and `box seed-secrets` stream them
   over SSH into RAM-only tmpfs (`/run/ai-gateway/secrets.env`, `0600`
   `root:root`) inside the VM. Neither is bind-mounted into any sandbox —
   sandboxes see only their `~/ai-projects/<project>` subdirectory.
@@ -105,10 +105,10 @@ the container over its compose network. The VM remains agent-less.
 - The real DeepSeek key is on the VM only; DSH holds the dummy.
 - The DSH UI is reachable by anything that can reach the Mac's localhost
   and by anyone with local access to the Mac. Protect the Mac account;
-  stop the container (`just clean <p>-dsh`) when not in use.
+  stop the container (`box clean <p>-dsh`) when not in use.
 - DSH's `--trusted-host` fence accepts `<p>-dsh.localhost:4080`; it does
-  not add authentication by itself. Use the runtime `/deepseek?token=…`
-  link printed in `just logs <p>-dsh`.
+  not add authentication by itself. Use `box open <p>-dsh` (or the
+  `/deepseek?token=…` link printed in `box logs <p>-dsh`).
 
 ### OpenChamber web UI
 
@@ -120,8 +120,8 @@ raw UI port published on VM loopback), while the VM stays agent-less.
 - The launcher binds `0.0.0.0` INSIDE the sandbox (so Caddy can connect
   over the compose bridge network), so the UI password is mandatory and
   always set: generated per boot and printed to the startup log
-  (`just logs <p>-ch`), or a stable one via `CHAMBER_UI_PASSWORD` in
-  `.sandbox.env`.
+  (`box open <p>-ch` copies it automatically, or `box logs <p>-ch`), or
+  a stable one via `CHAMBER_UI_PASSWORD` in `.sandbox.env`.
 - OpenChamber rotates and holds its bundled OpenCode server's password
   itself (never typed by anyone) and persists its JWT secret under
   `~/.config/openchamber` on the home-config volume.
@@ -136,7 +136,7 @@ raw UI port published on VM loopback), while the VM stays agent-less.
   Lima VM's NAT — the relay is the intended path.
 - Browser/PWA access over the proxied localhost origin is plain HTTP
   local-loopback, same trust level as the DSH UI: protect the Mac
-  account; `just clean <p>-ch` when not in use.
+  account; `box clean <p>-ch` when not in use.
 
 ### Telemetry floor
 
@@ -337,10 +337,8 @@ work than it protects. Ask before giving an agent the keys to exfiltrate
   [HOST-SETUP.md](HOST-SETUP.md).
 - **Never sandbox the live `ai-sandbox` control repo**: `box new`/`up`/`shell` refuse if the target directory resolves to the live control repo (`Justfile` and `scripts/`, which run directly on your Mac). Relocate the live checkout outside `~/ai-projects` (e.g. `~/dev/ai-sandbox`, mounted read-only into the VM at `/mnt/ai-sandbox-repo`), and iterate on `ai-sandbox` safely in a separate clone under `~/ai-projects/ai-sandbox-dev` before reviewing and merging on macOS.
 - **virtiofs is writable both ways**: a sandbox trashing `/workspace`
-  trashes the Mac copy. Mitigate with git and the automatic APFS
-  copy-on-write snapshots (`~/.ai-snapshots/<project>/`, taken before
-  `just up` / `just shell`, restored with `just rollback <project>`), not
-  with walls.
+  trashes the Mac copy. Mitigate with git and APFS copy-on-write
+  snapshots (`box snapshot` / `box rollback`), not with walls.
 - **VM kernel escape from a user-ns sandbox**: requires a kernel 0day;
   the pinned kernel raises patch latency slightly (your call, documented
   in UPDATES.md).
@@ -374,7 +372,7 @@ ls /                      # no /mnt/projects → no VM-level view of the host tr
 env | grep -i key         # per-project phantom tokens only (unless you opted into direct BYOK)
 ```
 
-From the Mac: `just verify` asserts all of the above programmatically,
+From the Mac: `box verify` asserts all of the above programmatically,
 plus gateway route reachability (`/opencode-go`, `/deepseek`), bogus-token
 `401` rejection, L7 `403` path blocks, no `127.0.0.1:4000` bind,
 scrubbed audit logging, and `caddy validate`.
