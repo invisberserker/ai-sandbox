@@ -16,4 +16,11 @@ if [ -z "${AI_SANDBOX_DIR:-}" ]; then
     fi
 fi
 export BOX_CALLER_PWD="$PWD"
+case "${1:-}" in
+    ""|--list|-l|--help|-h|help)
+        if [ "$#" -le 1 ]; then
+            exec bash "$AI_SANDBOX_DIR/scripts/help.sh"
+        fi
+        ;;
+esac
 exec just --justfile "$AI_SANDBOX_DIR/Justfile" --working-directory "$AI_SANDBOX_DIR" "$@"

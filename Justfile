@@ -44,6 +44,10 @@ cfg_in_vm  := "/mnt/sandbox-cfg"         # read-only per-project config mount in
 
 # ─── internal plumbing ────────────────────────────────────────────────────────
 
+[private]
+default:
+    @bash "{{repo_dir}}/scripts/help.sh"
+
 # internal: print the NAMES of this project-flavor's currently RUNNING
 # containers (the `up` service container and any live `shell` one-offs),
 # one per line; empty output = nothing running. Exits 0 unconditionally —
@@ -248,7 +252,7 @@ compose vm project *args:
 
 # ─── VM lifecycle ─────────────────────────────────────────────────────────────
 
-# vm-up [NAME] — create/provision the VM, or start an existing one.
+# Create/start VM, migrate mounts & seed secrets
 [group('vm')]
 vm-up name=vm_name:
     #!/bin/bash
@@ -353,7 +357,7 @@ vm-up name=vm_name:
         echo "VM '$vm' up. Next: box build $vm && box verify $vm"
     fi
 
-# vm-stop [NAME] — stop the VM; nothing is deleted.
+# Stop VM (nothing deleted)
 [group('vm')]
 vm-stop name=vm_name:
     #!/bin/bash
@@ -362,7 +366,7 @@ vm-stop name=vm_name:
     [[ "$vm" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "invalid VM name '$vm'" >&2; exit 1; }
     limactl stop "$vm"
 
-# vm-shell [NAME] — interactive shell on the VM; never run agents there.
+# Interactive shell on VM (never run agents here)
 [group('vm')]
 vm-shell name=vm_name:
     #!/bin/bash
@@ -371,7 +375,7 @@ vm-shell name=vm_name:
     [[ "$vm" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "invalid VM name '$vm'" >&2; exit 1; }
     limactl shell "$vm"
 
-# vm-rebuild [NAME] — delete + recreate the VM and rebuild images.
+# Delete, recreate VM & rebuild images
 [group('vm')]
 vm-rebuild name=vm_name:
     #!/bin/bash
@@ -384,7 +388,7 @@ vm-rebuild name=vm_name:
     just -f "{{justfile()}}" vm-up "$vm"
     just -f "{{justfile()}}" build "$vm"
 
-# status [VM] [--sync] — health screen, host-file drift check/sync, and Time Machine exclusions.
+# VM health, host-file drift sync & Time Machine check
 [group('vm')]
 [positional-arguments]
 status *args:
@@ -394,7 +398,7 @@ status *args:
 
 # ─── images ───────────────────────────────────────────────────────────────────
 
-# build [VM] — build the five flavor images (intermediate stages untagged).
+# Build all five flavor images
 [group('images')]
 build name=vm_name:
     just -f {{justfile()}} _bake default {{name}}
@@ -419,17 +423,17 @@ _bake group name:
       cd "$r/images" && exec docker buildx bake -f docker-bake.hcl "$2"
     ' _ "{{repo_in_vm}}" "$group"
 
-# bump-agents — refresh agent CLI pins, then rebuild only their tails.
+# Refresh agent CLI pins in docker-bake.hcl
 [group('images')]
 bump-agents:
     bash "{{repo_dir}}/scripts/bump.sh" --agents
 
-# bump-all — refresh every toolchain/base pin, then `box build && box verify`.
+# Refresh all toolchain & base pins in docker-bake.hcl
 [group('images')]
 bump-all:
     bash "{{repo_dir}}/scripts/bump.sh" --all
 
-# verify [VM] — smoke-test the VM, images, sandbox semantics, and five-flavor concurrency.
+# Run VM, image, sandbox & concurrency smoke tests
 [group('images')]
 verify name=vm_name:
     #!/bin/bash
@@ -446,7 +450,7 @@ verify name=vm_name:
 
 # ─── projects / sandboxes ─────────────────────────────────────────────────────
 
-# ls [--stats] [VM] — tree of ~/ai-projects: projects, flavors, states, posture badges, optional stats.
+# List projects, flavors, posture & live states
 [group('projects')]
 [positional-arguments]
 ls *args:
@@ -454,7 +458,7 @@ ls *args:
     set -euo pipefail
     bash "{{repo_dir}}/scripts/ls.sh" "{{vm_name}}" "{{webui_port}}" "{{repo_dir}}" "$@"
 
-# new NAME — scaffold ~/ai-projects/NAME and ~/.config/ai-sandbox-projects/NAME.
+# Scaffold project dir & ~/.config/ai-sandbox-projects
 [group('projects')]
 new name:
     #!/bin/bash
@@ -519,7 +523,7 @@ new name:
 
 # Long agent sessions: `just up` + `just attach` + tmux inside.
 
-# shell [NAME|-flavor] [VM] — one-off session; refused if any container of that flavor is running.
+# One-off ephemeral sandbox session
 [group('projects')]
 shell name="" vm=vm_name:
     #!/bin/bash
@@ -561,7 +565,7 @@ shell name="" vm=vm_name:
 # the store — its container shares the up sandbox's inner-docker-data, and
 # two inner dockerds corrupt it.
 
-# up [NAME|-flavor] [VM] — sandbox runs in the background; live context survives across days.
+# Start persistent background sandbox
 [group('projects')]
 up name="" vm=vm_name:
     #!/bin/bash
@@ -604,7 +608,7 @@ up name="" vm=vm_name:
         ;;
     esac
 
-# attach [NAME|-flavor] [VM] — shell into a running sandbox; exit stops nothing.
+# Shell into running sandbox (exit stops nothing)
 [group('projects')]
 attach name="" vm=vm_name:
     #!/bin/bash
@@ -621,7 +625,7 @@ attach name="" vm=vm_name:
 # raw TUI escape stream — it floods your terminal and can wedge the
 # keyboard protocol (docs/FAQ.md).
 
-# logs [NAME|-flavor] [VM] [-f] — print a running sandbox's log; -f follows.
+# Print or follow running sandbox logs
 [group('projects')]
 logs name="" first="" second="":
     #!/bin/bash
@@ -676,7 +680,7 @@ logs name="" first="" second="":
     # comment there.
     just -f {{justfile()}} compose "$vm" "$p" logs --tail 100 $follow agent
 
-# open [NAME|-dsh|-ch] [--print] [VM] — open -dsh/-ch Web UI in macOS browser (auto-auths or copies password).
+# Open -dsh/-ch Web UI in macOS browser
 [group('projects')]
 [positional-arguments]
 open *args:
@@ -685,7 +689,7 @@ open *args:
     export BOX_CALLER_PWD="${BOX_CALLER_PWD:-{{invocation_directory()}}}"
     bash "{{repo_dir}}/scripts/open.sh" "{{vm_name}}" "{{webui_port}}" "{{repo_dir}}" "$@"
 
-# clean [NAME|-flavor] [VM] — compose down for this flavor (containers, network, relays); volumes kept.
+# Stop sandbox & relays (keep volumes)
 [group('projects')]
 clean name="" vm=vm_name:
     #!/bin/bash
@@ -710,7 +714,7 @@ clean name="" vm=vm_name:
         echo "note: shared files remain in /mnt/shared-ro for '$base' — clear with: box unshare $base"
     fi
 
-# purge [NAME|-flavor] [VM] — tier-2 reset for this flavor: wipe its volumes; prompts y/N.
+# Wipe flavor volumes (prompts y/N)
 [group('projects')]
 purge name="" vm=vm_name:
     #!/bin/bash
@@ -737,7 +741,7 @@ purge name="" vm=vm_name:
         echo "note: shared files remain in /mnt/shared-ro for '$base' — clear with: box unshare $base"
     fi
 
-# snapshot [NAME] [LABEL] — take a manual APFS CoW checkpoint (safe while running).
+# Take manual APFS CoW checkpoint
 [group('projects')]
 [positional-arguments]
 snapshot *args:
@@ -746,7 +750,7 @@ snapshot *args:
     export BOX_CALLER_PWD="${BOX_CALLER_PWD:-{{invocation_directory()}}}"
     bash "{{repo_dir}}/scripts/snapshot.sh" "$@"
 
-# rollback [NAME] [--diff <snap> | <snap> [--path <rel>]] [VM] — list, diff, or restore APFS snapshots.
+# List, --diff, --path restore, or full restore snapshots
 [group('projects')]
 [positional-arguments]
 rollback *args:
@@ -763,7 +767,7 @@ rollback *args:
 # burner name `go-keepalive` is owned by this recipe — a run killed
 # midway is healed by the next one; never put real work there.
 
-# activate [VM] — keepalive ping for the OpenCode Go 5h rolling window.
+# Keepalive ping for OpenCode Go 5h window
 [group('projects')]
 activate vm=vm_name:
     #!/bin/bash
@@ -811,7 +815,7 @@ activate vm=vm_name:
 # AND live `just shell` sessions. Conflict on a taken VM port → the
 # error suggests another Mac-side number.
 
-# expose [NAME|-flavor] [HOST[:CONTAINER]] [VM] — forward one sandbox port to macOS localhost.
+# Forward sandbox port to Mac localhost
 [group('projects')]
 expose name="" spec="" vm=vm_name:
     #!/bin/bash
@@ -913,7 +917,7 @@ expose name="" spec="" vm=vm_name:
 #   just unexpose test          every relay of that flavor
 #   just unexpose --all         every relay on the VM ("start clean")
 
-# unexpose [NAME|-flavor] [HOST[:CONTAINER]] [VM] — release relays; `--all` = every relay on the VM.
+# Release sandbox port relays (--all = every relay)
 [group('projects')]
 unexpose name="" spec="" vm=vm_name:
     #!/bin/bash
@@ -997,7 +1001,7 @@ unexpose name="" spec="" vm=vm_name:
         ' _ "$p" "$key"
     fi
 
-# share [NAME] [-r] [PATH] | --clip — share host files, dirs, or clipboard images read-only into /mnt/shared-ro.
+# Share file, -r dir, or --clip image ro into /mnt/shared-ro
 [group('projects')]
 [positional-arguments]
 share *args:
@@ -1006,7 +1010,7 @@ share *args:
     export BOX_CALLER_PWD="${BOX_CALLER_PWD:-{{invocation_directory()}}}"
     bash "{{repo_dir}}/scripts/share.sh" "$@"
 
-# unshare [NAME] [ITEM] | --clip [--all] | --all — remove ephemerally shared host files from /mnt/shared-ro.
+# Remove shared files or --clip drops from /mnt/shared-ro
 [group('projects')]
 [positional-arguments]
 unshare *args:
@@ -1029,7 +1033,7 @@ unshare *args:
 
 # ─── secrets / gateway ────────────────────────────────────────────────────────
 
-# audit [NAME|.] [-f] [-n N] [--denied] [--notify] [--summary] [--raw] — inspect or stream gateway audit logs.
+# Inspect or stream gateway audit logs
 [group('secrets')]
 [positional-arguments]
 audit *args:
@@ -1038,7 +1042,7 @@ audit *args:
     export BOX_CALLER_PWD="${BOX_CALLER_PWD:-{{invocation_directory()}}}"
     bash "{{repo_dir}}/scripts/audit.sh" "{{vm_name}}" "$@"
 
-# seed-secrets [VM] — stream ~/.ai-secrets/ai-gateway.env into VM RAM (/run) and restart the gateway.
+# Stream ~/.ai-secrets into VM RAM tmpfs
 [group('secrets')]
 seed-secrets name=vm_name:
     #!/bin/bash
@@ -1069,7 +1073,7 @@ seed-secrets name=vm_name:
       exec bash "${r}/scripts/seed-secrets.sh"
     ' _ "{{repo_in_vm}}" < "$SRC"
 
-# gateway-reload [NAME] — copy Caddyfile to VM, validate, gracefully reload gateway & sync tokens.
+# Reload gateway Caddyfile & sync tokens
 [group('secrets')]
 gateway-reload name=vm_name:
     #!/bin/bash
@@ -1116,7 +1120,7 @@ gateway-reload name=vm_name:
 
 # ─── last resort ──────────────────────────────────────────────────────────────
 
-# nuke [NAME] — delete the VM entirely (tier-3 reset); source + secrets survive on the Mac.
+# Delete VM entirely (source & secrets survive)
 [group('vm')]
 nuke name=vm_name:
     #!/bin/bash
