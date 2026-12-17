@@ -941,7 +941,7 @@ unshare *args:
 
 # ─── secrets / gateway ────────────────────────────────────────────────────────
 
-# audit [NAME|.] [-f] [-n N] [--denied] [--summary] [--raw] — inspect or stream gateway audit logs.
+# audit [NAME|.] [-f] [-n N] [--denied] [--notify] [--summary] [--raw] — inspect or stream gateway audit logs.
 [group('secrets')]
 [positional-arguments]
 audit *args:

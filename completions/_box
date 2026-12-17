@@ -130,7 +130,8 @@ _box() {
                     '-n:number of trailing lines'
                     '--tail:number of trailing lines'
                     '--denied:only show 401/403 or denied entries'
-                    '--summary:summarize counts by project and provider'
+                    '--notify:macOS notification on denied 401/403 entries (with -f)'
+                    '--summary:summarize counts, rate, latency, and bytes'
                     '--raw:raw JSON log lines'
                     '--vm:target VM name'
                 )
