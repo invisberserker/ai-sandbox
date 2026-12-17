@@ -100,8 +100,24 @@ _box() {
 
     local cmd="${words[2]}"
     case "$cmd" in
-        vm-up|vm-stop|vm-shell|vm-rebuild|status|nuke|build|verify|ls|activate|seed-secrets|gateway-reload)
+        vm-up|vm-stop|vm-shell|vm-rebuild|nuke|build|verify|activate|seed-secrets|gateway-reload)
             if (( CURRENT == 3 )); then
+                _box_vms
+            fi
+            ;;
+        ls)
+            if (( CURRENT >= 3 )); then
+                local -a flags
+                flags=('--stats:include CPU/RAM, volume sizes, and VM disk')
+                _describe -t flags 'flag' flags
+                _box_vms
+            fi
+            ;;
+        status)
+            if (( CURRENT >= 3 )); then
+                local -a flags
+                flags=('--sync:sync drifted Mac host copies from repo')
+                _describe -t flags 'flag' flags
                 _box_vms
             fi
             ;;
