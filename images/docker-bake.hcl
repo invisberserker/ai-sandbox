@@ -64,7 +64,7 @@ variable "CARGO_BINSTALL_VERSION" {
 # @opencode/cli` / `curl -fsSL https://opencode.ai/v2/install | bash`);
 # the legacy `opencode-ai` package is the frozen v1 line.
 variable "OPENCODE_VERSION" {
-  default = "2.5.1"
+  default = "2.6.0"
 }
 variable "DSH_VERSION" {
   default = "0.3.0-rc.3" # upstream "latest" dist-tag is itself an rc — accepted
