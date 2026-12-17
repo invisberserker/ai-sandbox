@@ -1,33 +1,10 @@
 # =============================================================================
-# ai-sandbox — day-2 operations surface.
-# Install just on the Mac:  brew install just
-# List tasks:               just --list
-# Full reference:          docs/COMMANDS.md
+# ai-sandbox — Justfile recipes (invoked via `box` shim or `just` in repo).
+# Menu: `box --list`  |  Full reference: docs/COMMANDS.md
 #
-# The happy paths:
-#   just vm-up && just build && just verify
-#   just new proj-alpha && just up proj-alpha
-#   just new web-proj  && just up web-proj-dsh      (DeepSeek web UI)
-#   just new web-proj  && just up web-proj-ch       (OpenChamber web UI)
-#   just new tools     && just up tools-pi          (Pi coding agent TUI)
-#   just new tools     && just up tools-clean       (no agent CLI)
-# Weekly:   just bump-agents && just build && just verify
-# Idle AM:  just activate            (OpenCode Go keepalive: dad-joke ping)
-# Reset:    just vm-rebuild   (VM)  /  just purge proj-alpha  (one flavor)
-#
-# FLAVORS: every project verb takes the project name with an optional
-# flavor suffix — `test` (OpenCode TUI), `test-dsh` (DeepSeek Harness),
-# `test-ch` (OpenChamber web workspace, OpenCode engine), `test-pi`
-# (Pi coding agent TUI), `test-clean` (ai-whiteboard, no agent CLI). All
-# mount the same ~/ai-projects/test dir;
-# the suffix namespaces containers/volumes/networks (the compose project
-# name) and selects the image. Same flavor twice concurrently is refused
-# where it would corrupt (`shell` vs `up`).
-#
-# VM names: commands take the VM name as a trailing argument
-# (just vm-up my-box), else $VM_NAME from your shell or .just.env,
-# else "ai-box". VM build settings (guest user, sizing): .lima.env —
-# one limactl --set per line, applied at creation.
+# Flavors (suffix on project name):
+#   <name> (opencode) | -dsh (deepseek web) | -ch (openchamber web) | -pi | -clean
+# VM target: trailing arg, else $VM_NAME (shell / .just.env), else "ai-box".
 # =============================================================================
 
 # .just.env (optional, gitignored): a VM_NAME=… line here becomes the
@@ -129,22 +106,10 @@ sweep_relays vm project:
     limactl shell "$vm" -- bash -lc \
       'ids="$(docker ps -aq --filter "label=ai-sandbox.relay=$1")"; [ -n "$ids" ] && docker rm -f $ids >/dev/null; exit 0' _ "$p"
 
-# internal: docker compose against a project sandbox. The project arg may
-# carry a flavor suffix: `-dsh` selects the DeepSeek Harness override and
-# image, `-ch` the OpenChamber override and image (`ai-chamber`), `-pi` the Pi
-# override and image, `-clean` ai-whiteboard, and the bare name is
-# OpenCode. The DIR is always the bare
-# name. This recipe runs on the MAC (guards check ~/ai-projects, the mount
-# source); docker compose itself runs in the VM via limactl shell.
-# --project-directory is explicit so bind mounts resolve against the
-# project dir; --env-file points at .sandbox.env (never a repo's .env).
-# File ORDER matters: compose.ports.yaml (only when SANDBOX_PORTS=1) comes
-# BEFORE compose.dsh.yaml / compose.chamber.yaml, whose `ports: !override`
-# REPLACES the opencode window. The dsh/chamber dev windows are their own
-# opt-in files, merged LAST. compose.pi.yaml carries no `ports:` key (pi
-# is a TUI), so the plain opencode window passes through it untouched.
-# That order relies on docker compose >= 2.24
-# (the same floor as env_file `required: false` in compose.sandbox.yaml).
+# internal: run docker compose for a project-flavor inside the VM.
+# File order matters (requires compose >= 2.24): compose.ports.yaml comes
+# before compose.{dsh,chamber}.yaml (`ports: !override`), and per-flavor
+# dev-window overrides merge after. See docs/ARCHITECTURE.md.
 [private]
 compose vm project *args:
     #!/bin/bash
@@ -775,45 +740,21 @@ activate vm=vm_name:
     vm="{{vm}}"
     [[ "$vm" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "invalid VM name '$vm'" >&2; exit 1; }
     name="go-keepalive"
-    d="$HOME/ai-projects/$name"   # the burner dir — ../go-keepalive when
-                                  # the repo sits at ~/ai-projects/ai-sandbox
-    # 1. just new — scaffold the burner (idempotent: writes .sandbox.env
-    #    only once; an existing checkout is left alone).
+    d="$HOME/ai-projects/$name"
+    # 1. Scaffold burner, 2. run TTY-less curl inside sandbox, 3. purge & sweep.
     just -f {{justfile()}} new "$name"
-    # 2. just shell, minus the keyboard: the one-liner rides the project
-    #    mount (the file cp'd below is /workspace/go-keepalive.sh inside
-    #    the sandbox); `run --rm` = the shell recipe's fresh-container,
-    #    removed-at-exit semantics; -T = nothing needs a TTY. A failed
-    #    ping must still reach the cleanup below, so capture, don't abort.
     cp "{{repo_dir}}/scripts/go-keepalive.sh" "$d/go-keepalive.sh"
     rc=0
     just -f {{justfile()}} compose "$vm" "$name" run --rm -T agent bash /workspace/go-keepalive.sh || rc=$?
-    # 3. exit the shell (implicit: the script ends, --rm reaps the
-    #    container), then the purge half: `down -v` = just purge minus the
-    #    y/N prompt (this project is seconds old), and rm -rf the burner
-    #    dir. Unconditional — a failed or killed run leaves nothing
-    #    behind, and the fixed name self-heals any residue it finds.
     just -f {{justfile()}} compose "$vm" "$name" down -v || true
     rm -rf "$d" "{{cfg_root}}/$name"
     just -f {{justfile()}} _gateway_sync "$vm"
     [ "$rc" -eq 0 ] || { echo "activation failed (hints above); burner '$name' swept anyway" >&2; exit "$rc"; }
     echo "opencode go window activated on '$vm' — burner '$name' swept."
 
-# ─── reach sandbox ports from the Mac (opt-in window / ad-hoc relay) ──────────
-# Two paths, mirroring the ecosystems' own split:
-#   declarative: SANDBOX_PORTS=1 + a PORT_BASE window in .sandbox.env —
-#                published on every `just up`, identity mapping
-#                (sandbox port N → Mac localhost:N).
-#   imperative:  just expose — one port, one command, ephemeral relay.
-#   just expose test 3000             Mac localhost:3000 → test :3000
-#   just expose test-dsh 3001:3000    Mac localhost:3001 → test-dsh :3000
-#   just expose test                  discovery: listeners + relay status
-
-# The relay joins the project's compose network and targets the compose
-# service name (`agent`), so a sandbox recreate (new IP) is absorbed
-# automatically via DNS — no re-expose needed. Works for up'd sandboxes
-# AND live `just shell` sessions. Conflict on a taken VM port → the
-# error suggests another Mac-side number.
+# ─── port relays (opt-in window in .sandbox.env vs ad-hoc `box expose`) ─────
+# Relays attach to the project's compose network targeting `agent` (DNS absorbs
+# container recreates) and work on both `up` and live `shell` sessions.
 
 # Forward sandbox port to Mac localhost
 [group('projects')]
@@ -910,12 +851,7 @@ expose name="" spec="" vm=vm_name:
       echo "exposed: Mac localhost:$host → $p:$target"
     ' _ "$p" "$spec"
 
-# `just unexpose --all [VM]` takes the VM in the optional slot.
-# No y/N on --all: relays carry no data (re-running `expose` restores).
-# Three widening scopes:
-#   just unexpose test 3001     the :3001 claim
-#   just unexpose test          every relay of that flavor
-#   just unexpose --all         every relay on the VM ("start clean")
+# Scopes: `box unexpose <p> 3001` | `box unexpose <p>` | `box unexpose --all [VM]`.
 
 # Release sandbox port relays (--all = every relay)
 [group('projects')]
@@ -1018,18 +954,6 @@ unshare *args:
     set -euo pipefail
     export BOX_CALLER_PWD="${BOX_CALLER_PWD:-{{invocation_directory()}}}"
     bash "{{repo_dir}}/scripts/unshare.sh" "$@"
-
-# ─── web flavors (+ pi) ────────────────────────────────────────────────────────
-# The dsh and ch flavors are suffixes, not verb families: `just up
-# <p>-dsh` / `just up <p>-ch`, `just clean <p>-ch`, `just logs
-# <p>-dsh` (first-auth token) / `just logs <p>-ch` (UI password),
-# `just purge <p>-dsh`, `just expose <p>-ch HOST[:PORT]`.
-# Where do you find the web URLs? `just ls` shows them per project
-# (`http://<proj>-dsh.localhost:4080` / `http://<proj>-ch.localhost:4080`),
-# and `up` / `logs` print them too.
-# The pi flavor follows the same suffix model but is a TUI (like the
-# bare opencode flavor): `just up <p>-pi`, then run `pi` inside; no URL,
-# no password, nothing to print after start.
 
 # ─── secrets / gateway ────────────────────────────────────────────────────────
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # =============================================================================
 # verify.sh — smoke tests for the whole stack. Runs INSIDE the VM
-# (`just verify` wraps: limactl shell <vm> -- bash <repo>/scripts/verify.sh).
+# (`box verify` wraps: limactl shell <vm> -- bash <repo>/scripts/verify.sh).
 #
 # Four sections:
 #   VM        : outer daemon, sysbox registration, kernel hold, mirror, gateway

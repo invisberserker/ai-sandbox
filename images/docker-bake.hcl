@@ -1,40 +1,14 @@
 # =============================================================================
-# docker-bake.hcl — SINGLE SOURCE OF TRUTH for every image pin
+# docker-bake.hcl — single source of truth for every image version pin
 # =============================================================================
-# `just build` stamps TWO tags per image:
-#     ai-<flavor>:latest    — what compose.sandbox.yaml consumes by default
-#     ai-<flavor>:YYYYMMDD  — what a project pins via IMAGE_TAG in its
-#                             .sandbox.env for a known-good, reproducible day
-#
-# Refresh pins with `just bump-agents` / `just bump-all` (scripts/bump.sh
-# queries npm / GitHub / upstream dist indexes, then rewrites the defaults
-# below). Edit manually any time; the file is the contract — keep the
-# `variable "X" { default = "..." }` shape: bump.sh rewrites by pattern.
-#
-# Five flavor images, identical toolchains; four carry one agent stack
-# each, one carries none (see Dockerfile):
-#   ai-opencode     bare project name; OpenCode TUI + baked opencode.json
-#                    (DeepSeek default + OpenCode Go endpoint-overrides)
-#   ai-deepseek     -dsh suffix; DeepSeek Harness web UI + baked web profile
-#   ai-chamber      -ch suffix; OpenChamber web workspace (independent
-#                    MIT GUI around the OpenCode engine; @openchamber/web
-#                    bundles its matching OpenCode server) + the SAME baked
-#                    opencode.json as the opencode flavor
-#   ai-pi           -pi suffix; Pi coding agent TUI + baked agent config
-#                    (DeepSeek via models.json override; OpenCode Go via
-#                    build-time catalog rewrite — see the Dockerfile stage)
-#   ai-whiteboard   -clean suffix; NO agent CLI — full toolchains + utils,
-#                    for working with any agent ad-hoc (npx …, uv tool
-#                    install …, or download whatever the task needs)
-#
-# The ubuntu base digest lives ONLY here. The Dockerfile takes the whole
-# base image ref as the UBUNTU_IMAGE build-arg, and bake passes it to every
-# target below (shared_base), so all flavors build from the same pinned
-# ref. The tag-form ARG default in the Dockerfile only serves bare
-# `docker build` runs that skip bake.
+# `box build` stamps `:latest` + `:YYYYMMDD` (pin via IMAGE_TAG in .sandbox.env).
+# Refresh pins with `box bump-agents` / `box bump-all` (scripts/bump.sh).
+# Keep the `variable "X" { default = "..." }` shape — bump.sh rewrites it.
+# Flavors: ai-opencode (bare), ai-deepseek (-dsh), ai-chamber (-ch),
+#          ai-pi (-pi), ai-whiteboard (-clean, no agent CLI). See Dockerfile.
 # =============================================================================
 
-# Date tag stamp: `just build` exports IMAGE_TAG=$(date +%Y%m%d); bake
+# Date tag stamp: `box build` exports IMAGE_TAG=$(date +%Y%m%d); bake
 # uses a same-named env var as the variable value (unset → "latest").
 variable "IMAGE_TAG" {
   default = "latest"

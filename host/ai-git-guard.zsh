@@ -3,7 +3,7 @@
 # =============================================================================
 # Copy OUTSIDE ~/ai-projects (e.g. ~/.config/zsh/ai-git-guard.zsh) and source
 # from ~/.zshrc (see docs/HOST-SETUP.md). Do NOT source directly from inside
-# ~/ai-projects/ai-sandbox, which is writable by the Lima VM.
+# ~/ai-projects, which is mounted writable into the Lima VM.
 #
 # Limits (deliberate trade-offs):
 # - Only intercepts `git` when $PWD resolves inside ~/ai-projects/ (or

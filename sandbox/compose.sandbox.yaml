@@ -1,35 +1,12 @@
 # =============================================================================
-# Per-project AI sandbox
+# Per-project AI sandbox (invoked via `box up` / `box shell`, not raw compose)
 # =============================================================================
-# Working mode (project work across days):
-#     just up <project>  →  just attach <project>   (any number of times)
-# One-off mode (fresh OS, in-and-out):
-#     just shell <project>
-# Raw equivalent of the one-off:
-#   cd ~/ai-projects/<project>
-#   docker compose --env-file .sandbox.env \
-#     -f ~/ai-projects/ai-sandbox/sandbox/compose.sandbox.yaml \
-#     --project-directory . --project-name <project> run --rm agent
-#
-# Knobs live in ~/.config/ai-sandbox-projects/<project>/.sandbox.env (see
-# sandbox/sandbox.env.example; `just new` writes one), mounted read-only
-# into the VM at /mnt/sandbox-cfg/<project> so an agent inside /workspace
-# cannot tamper with resource ceilings, ports, or gateway tokens.
-# Passed via --env-file, so a repo's own `.env` — the standard dotenv file
-# your app reads — is never consulted by the sandbox tooling. Named volumes
-# are namespaced by the compose project name, so this SAME file serves
-# every project unchanged — and every FLAVOR: the Justfile passes
-# --project-name <dir>[-dsh|-ch|-pi|-clean], so the opencode, dsh,
-# chamber, pi and clean sandboxes of one dir coexist as separate compose
-# projects (disjoint containers/volumes/networks) over the same /workspace
-# bind. The suffix selects the flavor image via the SANDBOX_IMAGE env the
-# Justfile exports (OS env beats --env-file).
-#
-# ISOLATION MODEL (docs/SECURITY.md): runtime sysbox-runc makes this a
-# "system container" — the agent is root INSIDE (apt install works, /etc is
-# writable), but maps to an unprivileged high UID on the VM; it gets a
-# PRIVATE inner dockerd (never the VM's) and its own network namespace.
-# There is no privileged:true anywhere in this file, on purpose.
+# Knobs live in ~/.config/ai-sandbox-projects/<project>/.sandbox.env (mounted
+# read-only at /mnt/sandbox-cfg/<project>; never reads a repo's .env).
+# Named volumes namespace by COMPOSE_PROJECT_NAME (<proj>[-dsh|-ch|-pi|-clean]),
+# so all five flavors share /workspace cleanly with disjoint state.
+# Runtime: sysbox-runc gives UID-0 + private inner dockerd inside an
+# unprivileged VM user namespace (no privileged:true). See docs/SECURITY.md.
 # =============================================================================
 services:
   agent:
@@ -71,41 +48,9 @@ services:
 
     environment:
       - TERM=xterm-256color
-      # ---------------------------------------------------------------
-      # PER-PROJECT PHANTOM credentials: format-valid so CLI startup
-      # validation passes, scoped per project, worthless off-VM. `just new`
-      # generates unique tokens in ~/.config/ai-sandbox-projects/<p>/.sandbox.env
-      # and syncs them into the gateway (/run/ai-gateway/tokens.caddy). The
-      # gateway (gateway/Caddyfile) validates the phantom token, enforces
-      # inference-only L7 paths, and swaps in the real key in transit. Real
-      # keys NEVER enter a sandbox — if a CLI asks you to paste a real key
-      # inside a sandbox, that CLI is misconfigured (check its gateway
-      # wiring, docs/AGENT-CONFIG.md).
-      #
-      # PRIMARY ROUTES:
-      #   opencode flavor → OpenCode Go via /opencode-go
-      #                     + DeepSeek official via /deepseek (the baked
-      #                       opencode.json overrides the catalog provider)
-      #   dsh flavor      → DeepSeek official via /deepseek
-      #                     + OpenCode Go via /opencode-go (catalog route;
-      #                       the image build repoints pi-ai's base URLs)
-      #   chamber flavor  → same pair, same way: its bundled OpenCode
-      #                     engine reads the SAME baked opencode.json
-      #                     endpoint overrides as the opencode flavor
-      #   pi flavor       → DeepSeek official via /deepseek (baked
-      #                     models.json provider override) + OpenCode Go
-      #                     via /opencode-go (the image build rewrites the
-      #                     pi-ai catalog URLs in its bundle)
-      # Ad-hoc OpenAI-compatible tools use the two OPENAI_* vars below; a
-      # project can retarget them to another gateway route via its .ai.env
-      # (template: sandbox/ai.env.example) — phantom token stays, route changes.
-      # NOTE: these phantom tokens also AUTO-ACTIVATE the catalog `openai`
-      # and `opencode` (OpenCode Zen) providers inside the OpenCode engine.
-      # The baked opencode.json disables both ("disabled_providers") so the
-      # TUI and chamber flavors show only real gateway routes; re-enabling
-      # OpenAI with a real key is documented in docs/AGENT-CONFIG.md ->
-      # "Phantom catalog providers".
-      # ---------------------------------------------------------------
+      # Per-project phantom tokens (format-valid dummies swapped by gateway/Caddyfile
+      # on the VM; real keys stay in VM RAM). See docs/SECURITY.md & AGENT-CONFIG.md.
+      # Baked opencode.json disables phantom `openai`/`opencode` catalog providers.
       # OpenCode Go phantom token — ONE canonical name, matching the
       # upstream/pi-ai convention, shared by all agent flavors.
       - OPENCODE_API_KEY=${SANDBOX_OPENCODE_TOKEN:-oc_sk_missing_project_token}
@@ -114,37 +59,9 @@ services:
       - DEEPSEEK_API_KEY=${SANDBOX_DEEPSEEK_TOKEN:-sk-missing-project-token}
       - OPENAI_API_KEY=${SANDBOX_DEEPSEEK_TOKEN:-sk-missing-project-token}
       - OPENAI_BASE_URL=http://host.docker.internal:4000/deepseek/v1
-      # ---------------------------------------------------------------
-      # Telemetry OFF by posture, not by knob: every agent flavor's usage
-      # reporting and update-check traffic is disabled at the source.
-      #   opencode (v2)   : DISABLE_TELEMETRY / DO_NOT_TRACK are both
-      #                     honored by its traffic classifier ("no-telemetry"
-      #                     mode); update checks are separately off via the
-      #                     baked global config's "update": "disable" (the
-      #                     image pins the CLI — updates are a rebuild, not
-      #                     an in-sandbox event).
-      #   dsh             : DSH_TELEMETRY_MODE=DISABLED — its documented
-      #                     off switch for the session-telemetry OTLP
-      #                     exporter the base profile mounts (upstream
-      #                     default FEEDBACK_ONLY: nothing leaves without
-      #                     an explicit /feedback); product analytics is
-      #                     Desktop-only, never mounted on web. dsh's OTHER
-      #                     upload path — the dsh_session_log field on
-      #                     official DeepSeek requests ("Upload Session
-      #                     Log" in Settings, default ON) — has no env
-      #                     switch and is pinned off in the baked web
-      #                     profile instead (images/rootfs/root/.dsh/
-      #                     profiles/web/cordis.patch.yml).
-      #   openchamber     : DO_NOT_TRACK=1 is its documented opt-out,
-      #                     covering the anonymous usage reports AND the
-      #                     update checks.
-      #   pi              : PI_OFFLINE=1 — pinned per-flavor in
-      #                     compose.pi.yaml's environment (not here,
-      #                     because it is also ROUTING-load-bearing: it
-      #                     stops Pi overlaying a pi.dev catalog whose
-      #                     absolute URLs would undo the gateway rewrite).
-      # Names unknown to a given CLI are ignored; opting back in means
-      # editing this file (deliberately not a per-project knob).
+      # Telemetry & update checks OFF by posture (see docs/SECURITY.md).
+      # Pi's PI_OFFLINE=1 is pinned separately in compose.pi.yaml (load-bearing
+      # for its rewritten catalog).
       - DO_NOT_TRACK=1
       - DISABLE_TELEMETRY=1
       - DSH_TELEMETRY_MODE=DISABLED
@@ -265,43 +182,11 @@ volumes:
   home-local:
   vscode-server:
 
-# =============================================================================
-# EPHEMERALITY LADDER (three reset tiers)
-#   1. just shell <p>[-dsh|-ch|-pi|-clean] — fresh container OS every run: global
-#      packages, /etc edits, rogue cronjobs all vanish; source, caches,
-#      inner images, agent config and web-UI state persist on volumes.
-#   2. just purge <p>[-dsh|-ch|-pi|-clean] — also wipes that flavor's volumes (inner
-#      images, build caches, agent state; the -dsh form includes dsh-home,
-#      the -pi form pi-home).
-#   3. just nuke                 — deletes the entire VM. Survivors: source and
-#      secrets (~/.ai-secrets) on the Mac. Volumes die with the VM.
-# =============================================================================
-#
-# =============================================================================
-# WEB-UI FLAVOR OVERRIDES (dsh + ch)
-#   Both web flavors run their UI inside this sandbox as the image CMD and
-#   get their own compose override, merged by the Justfile after this file.
-#   A VM-side Caddy proxy (ai-webui.service on 127.0.0.1:${WEBUI_PORT:-4080})
-#   routes hostnames to each running container's compose IP:port — raw UI
-#   ports are not published on VM loopback:
-#     just up <project>-dsh      → sandbox/compose.dsh.yaml
-#       http://<project>-dsh.localhost:4080, mounts the dsh-home volume;
-#       first-auth token via `just logs <p>-dsh`.
-#     just up <project>-ch       → sandbox/compose.chamber.yaml
-#       http://<project>-ch.localhost:4080, no extra volume (state rides
-#       home-config/home-local); UI password via `just logs <p>-ch`.
-#   With SANDBOX_PORTS=1 each also merges its own dev-window file
-#   (compose.dsh.ports.yaml / compose.chamber.ports.yaml) whose
-#   `ports: !override` REPLACES the opencode window from
-#   compose.ports.yaml. Other flavors use the plain name or -clean
-#   (`just up <project>` / `just up <project>-clean`).
-#
-# PI FLAVOR OVERRIDE (additional, TUI like opencode):
-#     just up <project>-pi       → sandbox/compose.pi.yaml
-#       pi-home volume at /root/.pi (seeded agent config + sessions) and
-#       PI_OFFLINE=1 pinned; NO ports key, so the plain compose.ports.yaml
-#       dev window applies exactly as for the opencode flavor.
-# =============================================================================
+# Ephemerality ladder (docs/ARCHITECTURE.md):
+#   box shell <p>  -> fresh container OS, volumes kept
+#   box purge <p>  -> also wipes flavor volumes
+#   box nuke       -> deletes VM (Mac source, configs, snapshots, secrets stay)
+# Web/Pi flavor overrides: compose.{dsh,chamber,pi}.yaml + compose.*.ports.yaml.
 #
 # =============================================================================
 # FALLBACK PROFILE — ONLY while sysbox-runc is broken (kernel incident).

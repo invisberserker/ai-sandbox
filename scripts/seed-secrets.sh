@@ -2,7 +2,7 @@
 # =============================================================================
 # seed-secrets.sh — install real API keys into VM RAM tmpfs (idempotent)
 # =============================================================================
-# Runs as root INSIDE the VM (`just seed-secrets` pipes
+# Runs as root INSIDE the VM (`box seed-secrets` pipes
 # ~/.ai-secrets/ai-gateway.env over SSH on stdin — there is no /mnt/secrets
 # virtiofs mount and no on-disk copy inside the VM):
 #
