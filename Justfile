@@ -38,7 +38,7 @@ set dotenv-path := ".just.env"
 vm_name    := env_var_or_default("VM_NAME", "ai-box")
 webui_port := env_var_or_default("WEBUI_PORT", "4080")
 repo_dir   := justfile_directory()
-repo_in_vm := "/mnt/projects/ai-sandbox" # the repo as seen INSIDE the VM
+repo_in_vm := env_var_or_default("AI_SANDBOX_REPO_IN_VM", "") # empty = auto-detect /mnt/ai-sandbox-repo -> /mnt/projects/ai-sandbox inside VM
 cfg_root   := env_var("HOME") / ".config/ai-sandbox-projects"
 cfg_in_vm  := "/mnt/sandbox-cfg"         # read-only per-project config mount inside the VM
 
@@ -78,7 +78,30 @@ _webui_sync vm:
     set -euo pipefail
     vm="{{vm}}"
     [[ "$vm" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "invalid VM name '$vm'" >&2; exit 1; }
-    limactl shell "$vm" -- sudo bash "{{repo_in_vm}}/scripts/webui-sync.sh"
+    limactl shell "$vm" -- sudo bash -lc '
+      r="${1:-}"
+      if [ -z "$r" ]; then
+        if [ -d /mnt/ai-sandbox-repo ]; then r="/mnt/ai-sandbox-repo"; else r="/mnt/projects/ai-sandbox"; fi
+      fi
+      exec bash "${r}/scripts/webui-sync.sh"
+    ' _ "{{repo_in_vm}}"
+
+# internal: refuse to sandbox the live control repo itself.
+[private]
+_guard_live_repo base:
+    #!/bin/bash
+    set -euo pipefail
+    base="{{base}}"
+    projects_root="${AI_PROJECTS_DIR:-$HOME/ai-projects}"
+    cand="$projects_root/$base"
+    if [ -d "$cand" ] && [ -d "{{repo_dir}}" ]; then
+        cand_abs="$(cd -P "$cand" 2>/dev/null && pwd -P || true)"
+        repo_abs="$(cd -P "{{repo_dir}}" 2>/dev/null && pwd -P || true)"
+        if [ -n "$cand_abs" ] && [ "$cand_abs" = "$repo_abs" ]; then
+            echo "refusing to sandbox the live ai-sandbox control repo ({{repo_dir}}) — relocate it outside ~/ai-projects (e.g. ~/dev/ai-sandbox) and iterate in a separate clone like ~/ai-projects/ai-sandbox-dev" >&2
+            exit 1
+        fi
+    fi
 
 # internal: create an APFS CoW snapshot of ~/ai-projects/<base> under ~/.ai-snapshots/<base>/<ts>
 # and prune auto snapshots to SANDBOX_SNAPSHOT_KEEP (default 3).
@@ -134,6 +157,7 @@ compose vm project *args:
       *)       base="$p";          flavor="opencode" ;;
     esac
     [[ "$base" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || { echo "invalid project name '$base'" >&2; exit 1; }
+    just -f {{justfile()}} _guard_live_repo "$base"
     d="$HOME/ai-projects/$base"
     g="/mnt/projects/$base"
     cfg_dir="{{cfg_root}}/$base"
@@ -163,29 +187,26 @@ compose vm project *args:
     fi
     ports_on=0
     [ "$(env_value "$cfg_dir/.sandbox.env" SANDBOX_PORTS)" = "1" ] && ports_on=1
-    files=(-f "{{repo_in_vm}}/sandbox/compose.sandbox.yaml")
+    rel_files=("sandbox/compose.sandbox.yaml")
     if [ "$ports_on" = "1" ]; then
-        files+=(-f "{{repo_in_vm}}/sandbox/compose.ports.yaml")
+        rel_files+=("sandbox/compose.ports.yaml")
     fi
     if [ "$flavor" = "deepseek" ]; then
-        files+=(-f "{{repo_in_vm}}/sandbox/compose.dsh.yaml")
+        rel_files+=("sandbox/compose.dsh.yaml")
         if [ "$ports_on" = "1" ]; then
-            files+=(-f "{{repo_in_vm}}/sandbox/compose.dsh.ports.yaml")
+            rel_files+=("sandbox/compose.dsh.ports.yaml")
         fi
     fi
     if [ "$flavor" = "chamber" ]; then
-        files+=(-f "{{repo_in_vm}}/sandbox/compose.chamber.yaml")
+        rel_files+=("sandbox/compose.chamber.yaml")
         if [ "$ports_on" = "1" ]; then
-            files+=(-f "{{repo_in_vm}}/sandbox/compose.chamber.ports.yaml")
+            rel_files+=("sandbox/compose.chamber.ports.yaml")
         fi
     fi
     if [ "$flavor" = "pi" ]; then
-        files+=(-f "{{repo_in_vm}}/sandbox/compose.pi.yaml")
+        rel_files+=("sandbox/compose.pi.yaml")
     fi
     mask_file="$(bash "{{repo_dir}}/scripts/compose-masks.sh" "$base" "$d" "$g" "$cfg_dir" "$cfg_g")"
-    if [ -n "$mask_file" ]; then
-        files+=(-f "$mask_file")
-    fi
     # A FOLLOWING log stream is infinite by design. Ctrl+C travels through
     # the ssh pty as the remote side exiting 130 — the follow's intended
     # end, not a failure. Remap 130 → 0 for follow invocations only, so
@@ -194,10 +215,32 @@ compose vm project *args:
     # casing (an interrupted dump is a real interruption); every other
     # verb keeps honest failure reporting.
     rc=0
-    limactl shell "$vm" -- bash -lc \
-      'cd "$1" && export SANDBOX_IMAGE="$2" SANDBOX_CFG_DIR="$3" COMPOSE_PROJECT_NAME="$4" WEBUI_PORT="$5" && shift 5 && docker compose --env-file "$SANDBOX_CFG_DIR/.sandbox.env" "$@"' \
-      _ "$g" "ai-$flavor:${tag:-latest}" "$cfg_g" "$p" "{{webui_port}}" \
-      "${files[@]}" --project-directory . --project-name "$p" {{args}} || rc=$?
+    limactl shell "$vm" -- bash -lc '
+      cd "$1"
+      export SANDBOX_IMAGE="$2" SANDBOX_CFG_DIR="$3" COMPOSE_PROJECT_NAME="$4" WEBUI_PORT="$5"
+      mask="$6"
+      r_override="$7"
+      shift 7
+      if [ -n "$r_override" ]; then
+        repo_vm="$r_override"
+      elif [ -d /mnt/ai-sandbox-repo ]; then
+        repo_vm="/mnt/ai-sandbox-repo"
+      else
+        repo_vm="/mnt/projects/ai-sandbox"
+      fi
+      cfiles=()
+      while [ "$#" -gt 0 ]; do
+        case "$1" in
+          --*) break ;;
+          *) cfiles+=(-f "${repo_vm}/$1"); shift ;;
+        esac
+      done
+      if [ -n "$mask" ]; then
+        cfiles+=(-f "$mask")
+      fi
+      exec docker compose --env-file "$SANDBOX_CFG_DIR/.sandbox.env" "${cfiles[@]}" "$@"
+    ' _ "$g" "ai-$flavor:${tag:-latest}" "$cfg_g" "$p" "{{webui_port}}" "$mask_file" "{{repo_in_vm}}" \
+      "${rel_files[@]}" --project-directory . --project-name "$p" {{args}} || rc=$?
     case "{{args}}" in
         logs*\ -f\ *|logs*\ --follow\ *) [ "$rc" -eq 130 ] && exit 0 ;;
     esac
@@ -223,18 +266,38 @@ vm-up name=vm_name:
     if limactl list -q 2>/dev/null | grep -q "^${vm}$"; then exists=1; fi
     if [ "$exists" = 1 ]; then
         vm_dir="$(limactl list "$vm" --format '{{"{{"}}.Dir{{"}}"}}' 2>/dev/null || true)"
-        if [ -n "$vm_dir" ] && [ -f "$vm_dir/lima.yaml" ] \
-           && { ! grep -q '/mnt/sandbox-cfg' "$vm_dir/lima.yaml" || grep -q '/mnt/secrets' "$vm_dir/lima.yaml"; }; then
-            echo "VM '$vm' mounts need updating (mount ~/.config/ai-sandbox-projects ro; drop /mnt/secrets)."
-            read -r -p "Apply updated mounts to VM '$vm'? This restarts the VM and stops running sandboxes. [y/N] " a
-            [ "$a" = "y" ] || exit 1
-            if [ "$(limactl list "$vm" --format '{{"{{"}}.Status{{"}}"}}' 2>/dev/null || true)" = "Running" ]; then
-                limactl stop "$vm"
+        if [ -n "$vm_dir" ] && [ -f "$vm_dir/lima.yaml" ]; then
+            needs_mount_update=0
+            if ! grep -q '/mnt/sandbox-cfg' "$vm_dir/lima.yaml" \
+               || grep -q '/mnt/secrets' "$vm_dir/lima.yaml" \
+               || ! grep -q '/mnt/ai-sandbox-repo' "$vm_dir/lima.yaml"; then
+                needs_mount_update=1
             fi
-            limactl edit "$vm" --set '.mounts = [{"location":"~/ai-projects","mountPoint":"/mnt/projects","writable":true},{"location":"~/.config/ai-sandbox-projects","mountPoint":"/mnt/sandbox-cfg","writable":false}]'
+            if [ "$needs_mount_update" = 0 ]; then
+                cur_repo_loc="$(ruby -ryaml -e 'y=YAML.load_file(ARGV[0]); m=(y["mounts"]||[]).find{|x| x["mountPoint"]=="/mnt/ai-sandbox-repo"}; puts m["location"] if m' "$vm_dir/lima.yaml" 2>/dev/null || true)"
+                if [ -n "$cur_repo_loc" ]; then
+                    cur_expanded="${cur_repo_loc/#\~/$HOME}"
+                    cur_abs="$(cd -P "$cur_expanded" 2>/dev/null && pwd -P || printf '%s' "$cur_expanded")"
+                    repo_abs="$(cd -P "{{repo_dir}}" 2>/dev/null && pwd -P || printf '%s' "{{repo_dir}}")"
+                    [ "$cur_abs" = "$repo_abs" ] || needs_mount_update=1
+                fi
+            fi
+            if [ "$needs_mount_update" = 1 ]; then
+                echo "VM '$vm' mounts need updating (mount ~/.config/ai-sandbox-projects ro; mount {{repo_dir}} at /mnt/ai-sandbox-repo ro; drop /mnt/secrets)."
+                read -r -p "Apply updated mounts to VM '$vm'? This restarts the VM and stops running sandboxes. [y/N] " a
+                if [ "$a" = "y" ]; then
+                    if [ "$(limactl list "$vm" --format '{{"{{"}}.Status{{"}}"}}' 2>/dev/null || true)" = "Running" ]; then
+                        limactl stop "$vm"
+                    fi
+                    limactl edit "$vm" --set ".mounts = [{\"location\":\"~/ai-projects\",\"mountPoint\":\"/mnt/projects\",\"writable\":true},{\"location\":\"~/.config/ai-sandbox-projects\",\"mountPoint\":\"/mnt/sandbox-cfg\",\"writable\":false},{\"location\":\"{{repo_dir}}\",\"mountPoint\":\"/mnt/ai-sandbox-repo\",\"writable\":false}]"
+                else
+                    echo "WARN: continuing without updated /mnt/ai-sandbox-repo mount — re-run 'box vm-up' later to apply it" >&2
+                fi
+            fi
         fi
     fi
     set --
+    has_mounts_override=0
     if [ -f "$LIMA_ENV" ]; then
         if [ "$exists" = 1 ]; then
             echo "VM '$vm' exists — .lima.env applies at creation only (box vm-rebuild to apply)" >&2
@@ -243,6 +306,7 @@ vm-up name=vm_name:
                 case "$k" in ''|'#'*) continue ;; esac
                 [ -n "$v" ] || continue
                 k="${k#.}"
+                [ "$k" = "mounts" ] && has_mounts_override=1
                 # limactl --set takes JSON-ish values: bare numbers and
                 # bools pass through; everything else gets quoted.
                 if [ "$v" = true ] || [ "$v" = false ] || [[ "$v" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
@@ -255,6 +319,9 @@ vm-up name=vm_name:
                 set -- "$@" --set ".${k}=${v}"
             done < "$LIMA_ENV"
         fi
+    fi
+    if [ "$exists" = 0 ] && [ "$has_mounts_override" = 0 ]; then
+        set -- "$@" --set ".mounts[2].location=\"{{repo_dir}}\""
     fi
     # `limactl start NAME` starts an existing instance (no-op if running);
     # the FILE form creates one. --set is creation-only.
@@ -277,6 +344,9 @@ vm-up name=vm_name:
     just -f {{justfile()}} seed-secrets "$vm"
     just -f {{justfile()}} _gateway_sync "$vm"
     just -f {{justfile()}} _webui_sync "$vm"
+    if ! limactl shell "$vm" -- test -d /mnt/ai-sandbox-repo 2>/dev/null; then
+        echo "note: /mnt/ai-sandbox-repo (:ro) not active on VM '$vm' — re-run 'box vm-up' to apply it" >&2
+    fi
     if [ "$vm" = "{{vm_name}}" ]; then
         echo "VM '$vm' up. Next: box build && box verify"
     else
@@ -341,8 +411,13 @@ _bake group name:
     [[ "$vm" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "invalid VM name '$vm'" >&2; exit 1; }
     # IMAGE_TAG flows into docker-bake.hcl via getenv() (see the hcl header)
     export IMAGE_TAG="$(date +%Y%m%d)"
-    limactl shell "$vm" -- env IMAGE_TAG="$IMAGE_TAG" bash -lc \
-      'cd "$1/images" && docker buildx bake -f docker-bake.hcl "$2"' _ "{{repo_in_vm}}" "$group"
+    limactl shell "$vm" -- env IMAGE_TAG="$IMAGE_TAG" bash -lc '
+      r="${1:-}"
+      if [ -z "$r" ]; then
+        if [ -d /mnt/ai-sandbox-repo ]; then r="/mnt/ai-sandbox-repo"; else r="/mnt/projects/ai-sandbox"; fi
+      fi
+      cd "$r/images" && exec docker buildx bake -f docker-bake.hcl "$2"
+    ' _ "{{repo_in_vm}}" "$group"
 
 # bump-agents — refresh agent CLI pins, then rebuild only their tails.
 [group('images')]
@@ -361,7 +436,13 @@ verify name=vm_name:
     set -euo pipefail
     vm="{{name}}"
     [[ "$vm" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "invalid VM name '$vm'" >&2; exit 1; }
-    limactl shell "$vm" -- bash "{{repo_in_vm}}/scripts/verify.sh"
+    limactl shell "$vm" -- bash -lc '
+      r="${1:-}"
+      if [ -z "$r" ]; then
+        if [ -d /mnt/ai-sandbox-repo ]; then r="/mnt/ai-sandbox-repo"; else r="/mnt/projects/ai-sandbox"; fi
+      fi
+      exec bash "${r}/scripts/verify.sh"
+    ' _ "{{repo_in_vm}}"
 
 # ─── projects / sandboxes ─────────────────────────────────────────────────────
 
@@ -388,6 +469,7 @@ new name:
             echo "project name '$p' ends in the reserved -$suffix flavor suffix — create the bare dir: box new ${p%-$suffix}, then: box up $p" >&2
             exit 1 ;;
     esac
+    just -f {{justfile()}} _guard_live_repo "$p"
     d="$HOME/ai-projects/$p"
     cfg="{{cfg_root}}/$p"
     mkdir -p "$d"
@@ -464,6 +546,7 @@ shell name="" vm=vm_name:
       *-clean) base="${p%-clean}" ;;
       *)       base="$p" ;;
     esac
+    just -f {{justfile()}} _guard_live_repo "$base"
     just -f {{justfile()}} _snapshot "$base"
     just -f {{justfile()}} _gateway_sync "$vm"
     just -f {{justfile()}} compose "$vm" "$p" run --rm agent
@@ -495,14 +578,15 @@ up name="" vm=vm_name:
         echo "remove it before starting the up sandbox: limactl shell $vm -- docker rm -f <name>" >&2
         exit 1
     fi
+    case "$p" in
+      *-dsh)   base="${p%-dsh}" ;;
+      *-ch)    base="${p%-ch}" ;;
+      *-pi)    base="${p%-pi}" ;;
+      *-clean) base="${p%-clean}" ;;
+      *)       base="$p" ;;
+    esac
+    just -f {{justfile()}} _guard_live_repo "$base"
     if ! printf '%s\n' "$running" | grep -qxF -- "$p-agent-1"; then
-        case "$p" in
-          *-dsh)   base="${p%-dsh}" ;;
-          *-ch)    base="${p%-ch}" ;;
-          *-pi)    base="${p%-pi}" ;;
-          *-clean) base="${p%-clean}" ;;
-          *)       base="$p" ;;
-        esac
         just -f {{justfile()}} _snapshot "$base"
     fi
     just -f {{justfile()}} _gateway_sync "$vm"
@@ -964,14 +1048,26 @@ seed-secrets name=vm_name:
     SRC="$HOME/.ai-secrets/ai-gateway.env"
     if [ ! -f "$SRC" ]; then
         echo "[seed-secrets] no $SRC — seeding empty RAM secrets (gateway routes will return 401 until created)" >&2
-        limactl shell "$vm" -- sudo bash "{{repo_in_vm}}/scripts/seed-secrets.sh" < /dev/null
+        limactl shell "$vm" -- sudo bash -lc '
+          r="${1:-}"
+          if [ -z "$r" ]; then
+            if [ -d /mnt/ai-sandbox-repo ]; then r="/mnt/ai-sandbox-repo"; else r="/mnt/projects/ai-sandbox"; fi
+          fi
+          exec bash "${r}/scripts/seed-secrets.sh"
+        ' _ "{{repo_in_vm}}" < /dev/null
         exit 0
     fi
     perm="$(stat -f '%Lp' "$SRC" 2>/dev/null || true)"
     if [ "$perm" != "600" ]; then
         echo "[seed-secrets] WARNING: $SRC is mode ${perm:-unknown} (wanted 600) — run: chmod 600 ~/.ai-secrets/ai-gateway.env" >&2
     fi
-    limactl shell "$vm" -- sudo bash "{{repo_in_vm}}/scripts/seed-secrets.sh" < "$SRC"
+    limactl shell "$vm" -- sudo bash -lc '
+      r="${1:-}"
+      if [ -z "$r" ]; then
+        if [ -d /mnt/ai-sandbox-repo ]; then r="/mnt/ai-sandbox-repo"; else r="/mnt/projects/ai-sandbox"; fi
+      fi
+      exec bash "${r}/scripts/seed-secrets.sh"
+    ' _ "{{repo_in_vm}}" < "$SRC"
 
 # gateway-reload [NAME] — copy Caddyfile to VM, validate, gracefully reload gateway & sync tokens.
 [group('secrets')]

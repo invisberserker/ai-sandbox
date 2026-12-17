@@ -74,7 +74,14 @@ _box_shared_items() {
 }
 
 _box() {
-    local repo="${AI_SANDBOX_DIR:-$HOME/ai-projects/ai-sandbox}"
+    local repo="${AI_SANDBOX_DIR:-}"
+    if [[ -z "$repo" ]]; then
+        if [[ -f "$HOME/dev/ai-sandbox/Justfile" ]]; then
+            repo="$HOME/dev/ai-sandbox"
+        else
+            repo="$HOME/ai-projects/ai-sandbox"
+        fi
+    fi
     local justfile="$repo/Justfile"
 
     if (( CURRENT == 2 )); then
