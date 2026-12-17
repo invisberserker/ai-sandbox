@@ -8,10 +8,13 @@
 # =============================================================================
 set -euo pipefail
 
+SCRIPT_DIR="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+REPO_DIR="$(cd -P "$SCRIPT_DIR/.." && pwd -P)"
+
 usage() {
     cat <<'EOF'
 usage:
-  box audit [project] [options]
+  box audit [project|.] [options]
 
 options:
   -f, --follow          stream live gateway audit entries (like kubectl logs -f)
@@ -98,6 +101,9 @@ done
 [[ "$vm" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "invalid VM name '$vm'" >&2; exit 1; }
 
 if [ -n "$proj" ]; then
+    if [ "$proj" = "." ]; then
+        proj="$(bash "$SCRIPT_DIR/resolve-project.sh" --repo-dir "$REPO_DIR")"
+    fi
     case "$proj" in
         *-dsh)   proj="${proj%-dsh}" ;;
         *-ch)    proj="${proj%-ch}" ;;

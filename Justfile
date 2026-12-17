@@ -766,14 +766,14 @@ new name:
 
 # Long agent sessions: `just up` + `just attach` + tmux inside.
 
-# shell NAME[-dsh|-ch|-pi|-clean] [VM] — one-off session; refused if any container of that flavor is running.
+# shell [NAME|-flavor] [VM] — one-off session; refused if any container of that flavor is running.
 [group('projects')]
-shell name vm=vm_name:
+shell name="" vm=vm_name:
     #!/bin/bash
     set -euo pipefail
-    p="{{name}}"
+    export BOX_CALLER_PWD="${BOX_CALLER_PWD:-{{invocation_directory()}}}"
+    p="$(bash "{{repo_dir}}/scripts/resolve-project.sh" --allow-flavor --repo-dir "{{repo_dir}}" "{{name}}")"
     vm="{{vm}}"
-    [[ "$p" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || { echo "invalid project name '$p'" >&2; exit 1; }
     [[ "$vm" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "invalid VM name '$vm'" >&2; exit 1; }
     running="$(just -f {{justfile()}} running_containers "$vm" "$p")"
     if [ -n "$running" ]; then
@@ -807,14 +807,14 @@ shell name vm=vm_name:
 # the store — its container shares the up sandbox's inner-docker-data, and
 # two inner dockerds corrupt it.
 
-# up NAME[-dsh|-ch|-pi|-clean] [VM] — sandbox runs in the background; live context survives across days.
+# up [NAME|-flavor] [VM] — sandbox runs in the background; live context survives across days.
 [group('projects')]
-up name vm=vm_name:
+up name="" vm=vm_name:
     #!/bin/bash
     set -euo pipefail
-    p="{{name}}"
+    export BOX_CALLER_PWD="${BOX_CALLER_PWD:-{{invocation_directory()}}}"
+    p="$(bash "{{repo_dir}}/scripts/resolve-project.sh" --allow-flavor --repo-dir "{{repo_dir}}" "{{name}}")"
     vm="{{vm}}"
-    [[ "$p" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || { echo "invalid project name '$p'" >&2; exit 1; }
     [[ "$vm" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "invalid VM name '$vm'" >&2; exit 1; }
     running="$(just -f {{justfile()}} running_containers "$vm" "$p")"
     strays="$(printf '%s' "$running" | grep -vx "$p-agent-1" || true)"
@@ -849,14 +849,14 @@ up name vm=vm_name:
         ;;
     esac
 
-# attach NAME[-dsh|-ch|-pi|-clean] [VM] — shell into a running sandbox; exit stops nothing.
+# attach [NAME|-flavor] [VM] — shell into a running sandbox; exit stops nothing.
 [group('projects')]
-attach name vm=vm_name:
+attach name="" vm=vm_name:
     #!/bin/bash
     set -euo pipefail
-    p="{{name}}"
+    export BOX_CALLER_PWD="${BOX_CALLER_PWD:-{{invocation_directory()}}}"
+    p="$(bash "{{repo_dir}}/scripts/resolve-project.sh" --allow-flavor --repo-dir "{{repo_dir}}" "{{name}}")"
     vm="{{vm}}"
-    [[ "$p" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || { echo "invalid project name '$p'" >&2; exit 1; }
     [[ "$vm" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "invalid VM name '$vm'" >&2; exit 1; }
     just -f {{justfile()}} compose "$vm" "$p" exec agent bash
 
@@ -866,32 +866,45 @@ attach name vm=vm_name:
 # raw TUI escape stream — it floods your terminal and can wedge the
 # keyboard protocol (docs/FAQ.md).
 
-# logs NAME[-dsh|-ch|-pi|-clean] [VM] [-f] — print a running sandbox's log; -f follows.
+# logs [NAME|-flavor] [VM] [-f] — print a running sandbox's log; -f follows.
 [group('projects')]
-logs name first="" second="":
+logs name="" first="" second="":
     #!/bin/bash
     set -euo pipefail
-    p="{{name}}"
-    [[ "$p" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || { echo "invalid project name '$p'" >&2; exit 1; }
+    export BOX_CALLER_PWD="${BOX_CALLER_PWD:-{{invocation_directory()}}}"
+    raw_name="{{name}}"
+    raw_first="{{first}}"
+    raw_second="{{second}}"
     # `first`/`second` carry [VM] and [-f] in either order (just has no flags).
     vm="{{vm_name}}"
     follow=""
-    case "{{first}}" in
-        "")
-            ;;
-        -f|--follow)
-            follow="{{first}}"
-            if [ -n "{{second}}" ]; then vm="{{second}}"; fi
-            ;;
-        -*)
-            echo "unknown flag '{{first}}' — want -f (or --follow) to stream, or nothing to print and exit" >&2
+    if [ "$raw_name" = "-f" ] || [ "$raw_name" = "--follow" ]; then
+        p="$(bash "{{repo_dir}}/scripts/resolve-project.sh" --allow-flavor --repo-dir "{{repo_dir}}")"
+        follow="$raw_name"
+        if [ -n "$raw_first" ]; then vm="$raw_first"; fi
+        if [ -n "$raw_second" ]; then
+            echo "unexpected argument '$raw_second' after VM '$raw_first'" >&2
             exit 1
-            ;;
-        *)
-            vm="{{first}}"
-            follow="{{second}}"
-            ;;
-    esac
+        fi
+    else
+        p="$(bash "{{repo_dir}}/scripts/resolve-project.sh" --allow-flavor --repo-dir "{{repo_dir}}" "$raw_name")"
+        case "$raw_first" in
+            "")
+                ;;
+            -f|--follow)
+                follow="$raw_first"
+                if [ -n "$raw_second" ]; then vm="$raw_second"; fi
+                ;;
+            -*)
+                echo "unknown flag '$raw_first' — want -f (or --follow) to stream, or nothing to print and exit" >&2
+                exit 1
+                ;;
+            *)
+                vm="$raw_first"
+                follow="$raw_second"
+                ;;
+        esac
+    fi
     [[ "$vm" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "invalid VM name '$vm'" >&2; exit 1; }
     case "$follow" in
         ""|-f|--follow) ;;
@@ -908,14 +921,14 @@ logs name first="" second="":
     # comment there.
     just -f {{justfile()}} compose "$vm" "$p" logs --tail 100 $follow agent
 
-# clean NAME[-dsh|-ch|-pi|-clean] [VM] — compose down for this flavor (containers, network, relays); volumes kept.
+# clean [NAME|-flavor] [VM] — compose down for this flavor (containers, network, relays); volumes kept.
 [group('projects')]
-clean name vm=vm_name:
+clean name="" vm=vm_name:
     #!/bin/bash
     set -euo pipefail
-    p="{{name}}"
+    export BOX_CALLER_PWD="${BOX_CALLER_PWD:-{{invocation_directory()}}}"
+    p="$(bash "{{repo_dir}}/scripts/resolve-project.sh" --allow-flavor --repo-dir "{{repo_dir}}" "{{name}}")"
     vm="{{vm}}"
-    [[ "$p" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || { echo "invalid project name '$p'" >&2; exit 1; }
     [[ "$vm" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "invalid VM name '$vm'" >&2; exit 1; }
     just -f {{justfile()}} sweep_relays "$vm" "$p"
     just -f {{justfile()}} compose "$vm" "$p" down
@@ -933,14 +946,14 @@ clean name vm=vm_name:
         echo "note: shared files remain in /mnt/shared-ro for '$base' — clear with: box unshare $base"
     fi
 
-# purge NAME[-dsh|-ch|-pi|-clean] [VM] — tier-2 reset for this flavor: wipe its volumes; prompts y/N.
+# purge [NAME|-flavor] [VM] — tier-2 reset for this flavor: wipe its volumes; prompts y/N.
 [group('projects')]
-purge name vm=vm_name:
+purge name="" vm=vm_name:
     #!/bin/bash
     set -euo pipefail
-    p="{{name}}"
+    export BOX_CALLER_PWD="${BOX_CALLER_PWD:-{{invocation_directory()}}}"
+    p="$(bash "{{repo_dir}}/scripts/resolve-project.sh" --allow-flavor --repo-dir "{{repo_dir}}" "{{name}}")"
     vm="{{vm}}"
-    [[ "$p" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || { echo "invalid project name '$p'" >&2; exit 1; }
     [[ "$vm" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "invalid VM name '$vm'" >&2; exit 1; }
     read -r -p "wipe volumes for '$p' (inner images, caches, agent state)? [y/N] " a
     [ "$a" = "y" ] || exit 0
@@ -1078,15 +1091,27 @@ activate vm=vm_name:
 # AND live `just shell` sessions. Conflict on a taken VM port → the
 # error suggests another Mac-side number.
 
-# expose NAME[-dsh|-ch|-pi|-clean] [HOST[:CONTAINER]] [VM] — forward one sandbox port to macOS localhost.
+# expose [NAME|-flavor] [HOST[:CONTAINER]] [VM] — forward one sandbox port to macOS localhost.
 [group('projects')]
-expose name spec="" vm=vm_name:
+expose name="" spec="" vm=vm_name:
     #!/bin/bash
     set -euo pipefail
-    p="{{name}}"
-    spec="{{spec}}"
+    export BOX_CALLER_PWD="${BOX_CALLER_PWD:-{{invocation_directory()}}}"
+    raw_name="{{name}}"
+    raw_spec="{{spec}}"
     vm="{{vm}}"
-    [[ "$p" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || { echo "invalid project name '$p'" >&2; exit 1; }
+    if printf '%s' "$raw_name" | grep -qE '^[0-9]+(:[0-9]+)?$'; then
+        if [ -n "$raw_spec" ]; then
+            [ "$vm" = "{{vm_name}}" ] \
+              || { echo "unexpected argument '$vm' after VM '$raw_spec'" >&2; exit 1; }
+            vm="$raw_spec"
+        fi
+        spec="$raw_name"
+        p="$(bash "{{repo_dir}}/scripts/resolve-project.sh" --allow-flavor --repo-dir "{{repo_dir}}")"
+    else
+        spec="$raw_spec"
+        p="$(bash "{{repo_dir}}/scripts/resolve-project.sh" --allow-flavor --repo-dir "{{repo_dir}}" "$raw_name")"
+    fi
     # With no port spec, the first optional slot is the VM name.
     case "$spec" in
         "") ;;
@@ -1168,11 +1193,12 @@ expose name spec="" vm=vm_name:
 #   just unexpose test          every relay of that flavor
 #   just unexpose --all         every relay on the VM ("start clean")
 
-# unexpose NAME[-dsh|-ch|-pi|-clean] [HOST[:CONTAINER]] [VM] — release relays; `--all` = every relay on the VM.
+# unexpose [NAME|-flavor] [HOST[:CONTAINER]] [VM] — release relays; `--all` = every relay on the VM.
 [group('projects')]
-unexpose name spec="" vm=vm_name:
+unexpose name="" spec="" vm=vm_name:
     #!/bin/bash
     set -euo pipefail
+    export BOX_CALLER_PWD="${BOX_CALLER_PWD:-{{invocation_directory()}}}"
     p="{{name}}"
     spec="{{spec}}"
     vm="{{vm}}"
@@ -1199,7 +1225,17 @@ unexpose name spec="" vm=vm_name:
         '
         exit 0
     fi
-    [[ "$p" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || { echo "invalid project name '$p'" >&2; exit 1; }
+    if printf '%s' "$p" | grep -qE '^[0-9]+(:[0-9]+)?$'; then
+        if [ -n "$spec" ]; then
+            [ "$vm" = "{{vm_name}}" ] \
+              || { echo "unexpected argument '$vm' after VM '$spec'" >&2; exit 1; }
+            vm="$spec"
+        fi
+        spec="$p"
+        p="$(bash "{{repo_dir}}/scripts/resolve-project.sh" --allow-flavor --repo-dir "{{repo_dir}}")"
+    else
+        p="$(bash "{{repo_dir}}/scripts/resolve-project.sh" --allow-flavor --repo-dir "{{repo_dir}}" "$p")"
+    fi
     # With no port spec, the first optional slot is the VM name.
     case "$spec" in
         "") ;;
@@ -1272,12 +1308,13 @@ unshare *args:
 
 # ─── secrets / gateway ────────────────────────────────────────────────────────
 
-# audit [NAME] [-f] [-n N] [--denied] [--summary] [--raw] — inspect or stream gateway audit logs.
+# audit [NAME|.] [-f] [-n N] [--denied] [--summary] [--raw] — inspect or stream gateway audit logs.
 [group('secrets')]
 [positional-arguments]
 audit *args:
     #!/bin/bash
     set -euo pipefail
+    export BOX_CALLER_PWD="${BOX_CALLER_PWD:-{{invocation_directory()}}}"
     bash "{{repo_dir}}/scripts/audit.sh" "{{vm_name}}" "$@"
 
 # seed-secrets [VM] — stream ~/.ai-secrets/ai-gateway.env into VM RAM (/run) and restart the gateway.
