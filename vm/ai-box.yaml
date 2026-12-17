@@ -341,6 +341,26 @@ provision:
       systemctl enable --now ai-gateway
       systemctl restart ai-gateway
 
+  # --- 6b. Web UI reverse proxy (Caddy, no API keys) -------------------------
+  # Routes http://<proj>-dsh.localhost:4080 and http://<proj>-ch.localhost:4080
+  # on VM loopback to each running Web UI container's bridge IP:port. Runs as
+  # its own unit with zero secrets in its process environment.
+  - mode: system
+    script: |
+      #!/bin/bash
+      set -euxo pipefail
+      install -d -m 0755 /etc/ai-webui /run/ai-webui
+      for _ in $(seq 1 30); do
+        [ -f /mnt/projects/ai-sandbox/gateway/webui.Caddyfile ] && break
+        sleep 1
+      done
+      if [ -f /mnt/projects/ai-sandbox/gateway/webui.Caddyfile ]; then
+        install -m 0644 /mnt/projects/ai-sandbox/gateway/webui.Caddyfile /etc/ai-webui/Caddyfile
+      fi
+      if [ -f /mnt/projects/ai-sandbox/scripts/webui-sync.sh ]; then
+        bash /mnt/projects/ai-sandbox/scripts/webui-sync.sh
+      fi
+
   # --- 7. VM resolver: bypass the NAT DNS proxy --------------------------------
   # lima hands the guest macOS's resolver via DHCP. That proxy path answers
   # A/AAAA fine (a fakeip TUN on the Mac intercepts them), but reverse (PTR)
@@ -401,3 +421,7 @@ probes:
       # docker0's address is discovered, not hardcoded (see step 6).
       gw="$(ip -4 addr show dev docker0 2>/dev/null | grep -o "inet [0-9.]*" | head -1 | cut -d" " -f2)"
       [ -n "$gw" ] && [ "$(curl -s -o /dev/null -w '%{http_code}' "http://${gw}:4000/" 2>/dev/null)" = "403" ]
+  - description: "web UI reverse proxy answers 404 on unknown host"
+    script: |
+      #!/bin/bash
+      [ "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:4080/" 2>/dev/null)" = "404" ]

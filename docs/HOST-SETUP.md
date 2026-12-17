@@ -127,11 +127,12 @@ Run these once after checking out the hardened configuration:
    ```bash
    box new <project>
    ```
-3. **Reload the gateway Caddyfile and verify:**
+3. **Reload the gateway & Web UI proxy Caddyfiles and verify:**
    ```bash
    box gateway-reload
    box verify
    ```
+   (`gateway-reload` also installs and enables `ai-webui.service` on existing VMs.)
 4. **Confirm secret permissions on the Mac:**
    ```bash
    chmod 600 ~/.ai-secrets/ai-gateway.env

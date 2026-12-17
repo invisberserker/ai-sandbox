@@ -62,7 +62,7 @@ docker) — four carry an agent stack, one carries none:
 | --- | --- | --- | --- |
 | `ai-opencode` | — | OpenCode TUI | DeepSeek official (baked default); OpenCode Go available |
 | `ai-deepseek` | `-dsh` | DeepSeek Harness (dsh) web UI | DeepSeek official API; OpenCode Go available (catalog route) |
-| `ai-chamber` | `-chamber` | OpenChamber web workspace (bundles the OpenCode engine) | DeepSeek official (same baked config as `ai-opencode`); OpenCode Go available |
+| `ai-chamber` | `-ch` | OpenChamber web workspace (bundles the OpenCode engine) | DeepSeek official (same baked config as `ai-opencode`); OpenCode Go available |
 | `ai-pi` | `-pi` | Pi coding agent TUI | DeepSeek official (baked default); OpenCode Go available |
 | `ai-whiteboard` | `-clean` | — none — | any, ad-hoc (npx/uv/curl whatever the task needs) |
 
@@ -84,7 +84,7 @@ stack. Its engine reads the same baked `opencode.json` endpoint
 overrides, so DeepSeek + OpenCode Go are gateway-routed and dummy-keyed
 exactly like the TUI flavor; browser + PWA + mobile pairing ride on top
 (see GUI ergonomics below). Where `-dsh` gives you DeepSeek's own web
-harness, `-chamber` gives you the OpenCode engine with a web face —
+harness, `-ch` gives you the OpenCode engine with a web face —
 same project dir, same keys posture, pick per project or run both.
 
 The pi flavor is the fourth consumer of the same two routes. Pi
@@ -101,7 +101,7 @@ the gateway rewrite (see [AGENT-CONFIG.md](docs/AGENT-CONFIG.md) →
 **Flavors are per-invocation, not per-project**: the flavor is a suffix
 on the project name — `just up proj-alpha` runs the OpenCode sandbox,
 `just up proj-alpha-dsh` the DeepSeek Harness one, `just up
-proj-alpha-chamber` the OpenChamber one, `just up proj-alpha-pi` the Pi
+proj-alpha-ch` the OpenChamber one, `just up proj-alpha-pi` the Pi
 one, `just up proj-alpha-clean` the
 agent-free whiteboard, all mounting the same `~/ai-projects/proj-alpha`
 dir. They coexist as separate compose projects (disjoint containers,
@@ -142,10 +142,10 @@ just new proj-alpha
 just up proj-alpha            # then re-enter any day: just attach proj-alpha
 
 # DeepSeek Harness web UI — another flavor on the SAME project dir
-just up proj-alpha-dsh        # prints http://localhost:3080
+just up proj-alpha-dsh        # prints http://proj-alpha-dsh.localhost:4080
 
 # OpenChamber web workspace (OpenCode engine) — another agent flavor
-just up proj-alpha-chamber    # prints http://localhost:3090 + the password hint
+just up proj-alpha-ch         # prints http://proj-alpha-ch.localhost:4080 + password hint
 
 # Pi TUI — same project dir again; run `pi` after attach/shell
 just up proj-alpha-pi
@@ -166,28 +166,33 @@ Inside an OpenCode sandbox you land in `/workspace` (the project dir,
 live-synced from the Mac) with `opencode` and every toolchain on PATH.
 `docker` / `docker compose` work against the sandbox's private daemon.
 The DSH and chamber flavors start their web UIs inside the same kind of
-sandbox; open the printed localhost URL in your Mac browser. The VM stays
+sandbox and are fronted by the VM-side Caddy Web UI proxy (`ai-webui`);
+open the printed `http://<proj>-dsh.localhost:4080` or
+`http://<proj>-ch.localhost:4080` URL in your Mac browser. The VM stays
 agent-less in all cases.
 
 ## Daily use
 
 | Task | Command |
 | --- | --- |
-| See what projects and sandboxes exist | `just ls` (tree: projects, used flavors, live states, web UI URLs, stale configs) |
-| Open a project for work (stays running) | `just up proj-alpha` — opencode / `just up proj-alpha-dsh` — deepseek / `just up proj-alpha-chamber` — chamber / `just up proj-alpha-pi` — pi |
-| Get back into it — same container, any day | `just attach proj-alpha` (or `-dsh` / `-chamber` / `-pi`) |
+| See what projects and sandboxes exist | `just ls` (tree: projects, used flavors, live states, web UI URLs, relays, shared files, stale configs) |
+| Open a project for work (stays running) | `just up proj-alpha` — opencode / `just up proj-alpha-dsh` — deepseek / `just up proj-alpha-ch` — chamber / `just up proj-alpha-pi` — pi |
+| Get back into it — same container, any day | `just attach proj-alpha` (or `-dsh` / `-ch` / `-pi`) |
 | One-off task in a closed project | `just shell proj-alpha` (refused while that flavor is up) |
 | Restore workspace from auto APFS snapshot | `just rollback proj-alpha [timestamp]` (snapshots taken automatically before `up`/`shell`) |
-| Print a sandbox's log (web UI password/token) | `just logs proj-alpha-dsh` / `just logs proj-alpha-chamber` (add `-f` to follow live) |
+| Share a host file or dir read-only into sandbox | `just share proj-alpha <file>` or `just share proj-alpha -r <dir>` (`/mnt/shared-ro`) |
+| Remove shared host files | `just unshare proj-alpha [item]` / `just unshare --all` |
+| Print a sandbox's log (web UI password/token) | `just logs proj-alpha-dsh` / `just logs proj-alpha-ch` (add `-f` to follow live) |
+| Inspect or stream gateway audit logs | `just audit [proj-alpha] [-f] [--denied] [--summary]` |
 | Reach a sandbox port on the Mac | opt-in window (`SANDBOX_PORTS=1` in `.sandbox.env`) or `just expose proj-alpha 3000` |
 | See what's listening / release ports | `just expose proj-alpha` / `just unexpose proj-alpha` / `just unexpose --all` |
 | Keepalive ping for the OpenCode Go plan | `just activate` |
 | New project | `just new <name>` |
 | Refresh agent CLIs | `just bump-agents && just build` |
 | Update gateway keys | `just seed-secrets` |
-| Apply gateway route edits | `just gateway-reload` |
+| Apply gateway / Web UI proxy route edits | `just gateway-reload` |
 | Health check | `just verify` / `just status` |
-| Reset one flavor | `just clean <name>[-dsh|-chamber|-pi|-clean]` (keep data) / `just purge <name>[-dsh|-chamber|-pi|-clean]` (wipe) |
+| Reset one flavor | `just clean <name>[-dsh|-ch|-pi|-clean]` (keep data) / `just purge <name>[-dsh|-ch|-pi|-clean]` (wipe) |
 | Rebuild the VM | `just vm-rebuild` |
 | Custom or second VM name | append it: `just up proj-alpha my-box` — or set `VM_NAME` once in `.just.env` |
 
@@ -206,14 +211,14 @@ look similar — is documented in the command reference:
 
 ## GUI ergonomics
 
-- **DeepSeek Harness is a web app** — it runs inside the sandbox, and its
-  port is published to macOS `localhost`. This is a first-class mode, not
-  a workaround.
+- **DeepSeek Harness is a web app** — it runs inside the sandbox, fronted
+  by the VM-side Caddy Web UI proxy at `http://<proj>-dsh.localhost:4080`.
+  This is a first-class mode, not a workaround.
 - **OpenChamber is a web app too** — same shape, OpenCode engine: the
-  `-chamber` flavor serves the OpenChamber workspace (a PWA — the
-  browser's "Install" address-bar option works over localhost) on
-  `localhost:${CHAMBER_PORT}`. The launcher prints the UI password on
-  every boot (`just logs <p>-chamber`); set `CHAMBER_UI_PASSWORD` in
+  `-ch` flavor serves the OpenChamber workspace (a PWA — the browser's
+  "Install" address-bar option works over localhost) at
+  `http://<proj>-ch.localhost:4080`. The launcher prints the UI password on
+  every boot (`just logs <p>-ch`); set `CHAMBER_UI_PASSWORD` in
   `.sandbox.env` for a stable one. Its mobile app pairs with the deployed
   instance through OpenChamber's **outbound, end-to-end-encrypted relay**
   (Settings → Remote Instances → Add a device → "Anywhere" scope) — the
@@ -228,7 +233,7 @@ look similar — is documented in the command reference:
   `pair --remote` pairs from anywhere through OpenTunnel). The web client
   is OpenCode's own app — fine for steering/approving, but the TUI flavor
   has no equivalent of OpenChamber's workspace features; that's what
-  `-chamber` is for.
+  `-ch` is for.
 - **Web UIs just work** — anything the agent serves on a port (vite,
   storybook, API docs) reaches your Mac's localhost via the opt-in window
   (`SANDBOX_PORTS=1` + `PORT_BASE`/`PORT_BASE_END` in the project's
@@ -254,19 +259,24 @@ images/docker-bake.hcl   every image pin, one file
 images/rootfs/           baked OpenCode config (opencode+chamber), DSH web profile, pi agent config, web-UI launchers
 sandbox/compose.sandbox.yaml per-project sandbox template (one file, every project & flavor)
 sandbox/compose.ports.yaml   opt-in dev-server window (SANDBOX_PORTS=1 in .sandbox.env)
-sandbox/compose.dsh.yaml     dsh override: DSH UI port + dsh-home volume
+sandbox/compose.dsh.yaml     dsh override: Caddy Web UI labels + dsh-home volume
 sandbox/compose.dsh.ports.yaml  opt-in dsh dev window (same SANDBOX_PORTS switch)
-sandbox/compose.chamber.yaml  chamber override: OpenChamber UI port (state rides home volumes)
+sandbox/compose.chamber.yaml  chamber override: Caddy Web UI labels (state rides home volumes)
 sandbox/compose.chamber.ports.yaml  opt-in chamber dev window (same switch)
 sandbox/compose.pi.yaml      pi override: pi-home volume + PI_OFFLINE pin (no port — TUI)
 sandbox/*.env.example        templates: .sandbox.env (knobs), .ai.env (container env)
 gateway/Caddyfile        protocol-blind credential gateway + L7 fence (OpenCode Go + DeepSeek)
+gateway/webui.Caddyfile  Caddy Web UI reverse proxy for -dsh and -ch on :4080
 gateway/tokens.placeholder.caddy  empty placeholder token maps before sync
 scripts/bump.sh          refresh version pins from upstream (four agent CLIs)
 scripts/verify.sh        smoke tests: VM, images, sandbox semantics, five-flavor concurrency
 scripts/seed-secrets.sh  stream gateway keys from the Mac into VM RAM tmpfs
 scripts/gateway-tokens.sh        collect per-project phantom tokens on the Mac
 scripts/gateway-apply-tokens.sh  render /run/ai-gateway/tokens.caddy & reload Caddy gracefully
+scripts/webui-sync.sh    bootstrap ai-webui.service & sync -dsh/-ch routes to Caddy
+scripts/share.sh         stage host files or directories read-only into /mnt/shared-ro
+scripts/unshare.sh       remove ephemerally shared host files from /mnt/shared-ro
+scripts/audit.sh         inspect or stream scrubbed gateway audit logs (`box audit`)
 scripts/go-keepalive.sh  the OpenCode Go keepalive curl (run by `just activate`)
 docs/                    ARCHITECTURE / BOOTSTRAP / COMMANDS / HOST-SETUP / ROADMAP / UPDATES / SECURITY / RUNBOOK / AGENT-CONFIG / FAQ / ARCHIVE / OPENAI-PLUS
 ```

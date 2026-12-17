@@ -20,7 +20,7 @@ _box_projects_flavored() {
     local d base
     for d in "$root"/*(/N); do
         base="${d:t}"
-        items+=("$base" "${base}-dsh" "${base}-chamber" "${base}-pi" "${base}-clean")
+        items+=("$base" "${base}-dsh" "${base}-ch" "${base}-pi" "${base}-clean")
     done
     _describe -t project-flavors 'project[-flavor]' items
 }
@@ -37,10 +37,10 @@ _box_snapshots() {
     local proj="$1"
     local base="$proj"
     case "$base" in
-        *-dsh)     base="${base%-dsh}" ;;
-        *-chamber) base="${base%-chamber}" ;;
-        *-pi)      base="${base%-pi}" ;;
-        *-clean)   base="${base%-clean}" ;;
+        *-dsh)   base="${base%-dsh}" ;;
+        *-ch)    base="${base%-ch}" ;;
+        *-pi)    base="${base%-pi}" ;;
+        *-clean) base="${base%-clean}" ;;
     esac
     local snap_dir="$HOME/.ai-snapshots/$base"
     [[ -d "$snap_dir" ]] || return 0
@@ -51,6 +51,25 @@ _box_snapshots() {
     done
     snaps=(${(Oa)snaps})
     (( ${#snaps} )) && _describe -t snapshots 'snapshot timestamp' snaps
+}
+
+_box_shared_items() {
+    local proj="$1"
+    local base="$proj"
+    case "$base" in
+        *-dsh)   base="${base%-dsh}" ;;
+        *-ch)    base="${base%-ch}" ;;
+        *-pi)    base="${base%-pi}" ;;
+        *-clean) base="${base%-clean}" ;;
+    esac
+    local shared_dir="${AI_SANDBOX_CFG_ROOT:-$HOME/.config/ai-sandbox-projects}/$base/shared"
+    [[ -d "$shared_dir" ]] || return 0
+    local -a items
+    local p
+    for p in "$shared_dir"/*(N); do
+        items+=("${p:t}")
+    done
+    (( ${#items} )) && _describe -t shared-items 'shared item' items
 }
 
 _box() {
@@ -83,6 +102,45 @@ _box() {
         vm-up|vm-stop|vm-shell|vm-rebuild|status|nuke|build|verify|ls|activate|seed-secrets|gateway-reload)
             if (( CURRENT == 3 )); then
                 _box_vms
+            fi
+            ;;
+        audit)
+            if (( CURRENT >= 3 )); then
+                local -a flags
+                flags=(
+                    '-f:follow audit log stream'
+                    '--follow:follow audit log stream'
+                    '-n:number of trailing lines'
+                    '--tail:number of trailing lines'
+                    '--denied:only show 401/403 or denied entries'
+                    '--summary:summarize counts by project and provider'
+                    '--raw:raw JSON log lines'
+                    '--vm:target VM name'
+                )
+                _describe -t flags 'flag' flags
+                _box_projects_bare
+            fi
+            ;;
+        share)
+            if (( CURRENT == 3 )); then
+                _box_projects_bare
+            elif (( CURRENT == 4 )); then
+                local -a flags
+                flags=('-r:share a directory recursively')
+                _describe -t flags 'flag' flags
+                _files
+            elif (( CURRENT >= 5 )); then
+                _files
+            fi
+            ;;
+        unshare)
+            if (( CURRENT == 3 )); then
+                local -a extra
+                extra=('--all:remove all shared items across every project')
+                _describe -t flags 'scope' extra
+                _box_projects_bare
+            elif (( CURRENT == 4 )) && [[ "${words[3]}" != "--all" ]]; then
+                _box_shared_items "${words[3]}"
             fi
             ;;
         new)

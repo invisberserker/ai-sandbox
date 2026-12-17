@@ -97,29 +97,31 @@ Two modes, deliberately:
 ### DSH web UI
 
 The DeepSeek Harness flavor runs its web UI **inside the sysbox sandbox**.
-The port is published on the VM loopback (`127.0.0.1:${DSH_PORT}`) and
-lima forwards it to macOS `localhost`. The VM remains agent-less.
+No raw container UI port is published on VM loopback; instead, the VM-side
+Caddy Web UI proxy (`ai-webui.service` on `127.0.0.1:4080`, forwarded by
+Lima to macOS `localhost:4080`) routes `http://<p>-dsh.localhost:4080` to
+the container over its compose network. The VM remains agent-less.
 
 - The real DeepSeek key is on the VM only; DSH holds the dummy.
 - The DSH UI is reachable by anything that can reach the Mac's localhost
   and by anyone with local access to the Mac. Protect the Mac account;
   stop the container (`just clean <p>-dsh`) when not in use.
-- DSH's `--trusted-host` fence accepts `localhost:${DSH_PORT}`; it does
-  not add authentication by itself. If DSH prints a runtime token/URL,
-  use it.
+- DSH's `--trusted-host` fence accepts `<p>-dsh.localhost:4080`; it does
+  not add authentication by itself. Use the runtime `/deepseek?token=…`
+  link printed in `just logs <p>-dsh`.
 
 ### OpenChamber web UI
 
 The chamber flavor runs the OpenChamber workspace (plus the OpenCode
-server it manages) **inside the sysbox sandbox**, same posture: the port
-is published on the VM loopback (`127.0.0.1:${CHAMBER_PORT}`), lima
-forwards it to macOS `localhost`, and the VM stays agent-less.
+server it manages) **inside the sysbox sandbox**, same posture: routed by
+the VM-side Caddy Web UI proxy (`http://<p>-ch.localhost:4080`, with no
+raw UI port published on VM loopback), while the VM stays agent-less.
 
-- The launcher binds `0.0.0.0` INSIDE the sandbox (required for the
-  published port — loopback-only listeners are invisible through the
-  DNAT), so the UI password is mandatory and always set: generated per
-  boot and printed to the startup log (`just logs <p>-chamber`), or a
-  stable one via `CHAMBER_UI_PASSWORD` in `.sandbox.env`.
+- The launcher binds `0.0.0.0` INSIDE the sandbox (so Caddy can connect
+  over the compose bridge network), so the UI password is mandatory and
+  always set: generated per boot and printed to the startup log
+  (`just logs <p>-ch`), or a stable one via `CHAMBER_UI_PASSWORD` in
+  `.sandbox.env`.
 - OpenChamber rotates and holds its bundled OpenCode server's password
   itself (never typed by anyone) and persists its JWT secret under
   `~/.config/openchamber` on the home-config volume.
@@ -132,9 +134,9 @@ forwards it to macOS `localhost`, and the VM stays agent-less.
   vendor-metadata share entirely; the relay software is FSL-1.1
   source-available. Direct same-Wi-Fi pairing does not exist behind the
   Lima VM's NAT — the relay is the intended path.
-- Browser/PWA access over the published localhost port is plain HTTP
+- Browser/PWA access over the proxied localhost origin is plain HTTP
   local-loopback, same trust level as the DSH UI: protect the Mac
-  account; `just clean <p>-chamber` when not in use.
+  account; `just clean <p>-ch` when not in use.
 
 ### Telemetry floor
 

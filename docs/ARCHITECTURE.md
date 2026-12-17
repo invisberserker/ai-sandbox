@@ -24,7 +24,7 @@ Tier 1  Lima VM "ai-box"  (vm/ai-box.yaml)
 Tier 2  Per-flavor sandboxes  (sandbox/compose.sandbox.yaml)
         sysbox-runc "system containers" — the ONLY place agents and
         toolchains execute. One project dir can run up to five flavors
-        (`<name>`, `<name>-dsh`, `<name>-chamber`, `<name>-pi`,
+        (`<name>`, `<name>-dsh`, `<name>-ch`, `<name>-pi`,
         `<name>-clean`) as separate compose projects. Ephemeral root
         filesystems; state only in per-flavor named volumes.
 ```
@@ -109,7 +109,7 @@ situation.
 
 Agent CLIs churn weekly; toolchains monthly; OS bases ~never. The stack
 ships five flavors — `ai-opencode` (bare name), `ai-deepseek` (`-dsh`),
-`ai-chamber` (`-chamber`), `ai-pi` (`-pi`), and `ai-whiteboard`
+`ai-chamber` (`-ch`), `ai-pi` (`-pi`), and `ai-whiteboard`
 (`-clean`) — with **identical toolchains** (node/typescript, rust,
 python, go); four carry one baked agent stack, whiteboard is a clean
 slate (bring your own ad-hoc). Stages are ordered by churn so a volatile
@@ -253,7 +253,7 @@ fetches by any project are served at local-disk speed. It also makes the
 post-`vm-rebuild` warm-up cheap, since the mirror's cache dies with the VM
 but refills once per image instead of once per project. Disk duplication
 per project-flavor remains by design — the isolation you bought — and
-`just purge <dead-project>[-dsh|-chamber|-pi|-clean]` reclaims it.
+`just purge <dead-project>[-dsh|-ch|-pi|-clean]` reclaims it.
 
 ## Ephemerality ladder
 
@@ -262,9 +262,9 @@ per project-flavor remains by design — the isolation you bought — and
    `~/.ai-snapshots/<p>/<timestamp>/` (`cp -cR`, keeping the newest 3),
    giving instant workspace rollback across both tracked and untracked
    files.
-1. **`just shell <p>[-dsh|-chamber|-pi|-clean]`** — new container each run: OS-level
+1. **`just shell <p>[-dsh|-ch|-pi|-clean]`** — new container each run: OS-level
    mutations (global packages, /etc, rogue cron) vanish; volumes persist.
-2. **`just purge <p>[-dsh|-chamber|-pi|-clean]`** — also deletes that flavor's volumes
+2. **`just purge <p>[-dsh|-ch|-pi|-clean]`** — also deletes that flavor's volumes
    (inner images, caches, agent state; the `-dsh` form includes the
    `dsh-home` volume, the `-pi` form `pi-home`).
 3. **`just nuke` / `vm-rebuild`** — VM deleted; survivors are exactly the
@@ -274,10 +274,9 @@ per project-flavor remains by design — the isolation you bought — and
 
 ## Deliberately out of scope
 
-Planned Phase 2 defense-in-depth and ergonomics work (opt-in domain
-egress filtering, Mac-hosted gateway, Caddy-fronted web UIs,
-in-container Landlock, single-file sharing, audit CLI) is tracked in
-[ROADMAP.md](ROADMAP.md). Permanently out of scope:
+Phase 2 ergonomics and defense-in-depth (including the shipped Caddy Web UI
+proxy, `box share`/`unshare`, `box audit`, and remaining planned items) is
+tracked in [ROADMAP.md](ROADMAP.md). Permanently out of scope:
 
 - X11/VNC GUI (browser port-forwards + IDE attach-into-container cover the
   real needs — see BOOTSTRAP §IDEs & agent GUIs)

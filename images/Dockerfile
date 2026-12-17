@@ -373,7 +373,7 @@ CMD ["/usr/local/bin/dsh-web"]
 # TUI stays the opencode flavor's business. It runs INSIDE the sysbox
 # sandbox like the dsh flavor — the VM stays agent-less; the browser on
 # macOS reaches it through the chamber port override (compose.chamber.yaml
-# + `just up <project>-chamber`).
+# + `just up <project>-ch`).
 #
 # Provider wiring reuses the opencode flavor's config VERBATIM: OpenChamber
 # models config exactly like OpenCode does — user config (~/.config/opencode/

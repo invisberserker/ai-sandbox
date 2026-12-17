@@ -9,4 +9,5 @@
 set -euo pipefail
 
 AI_SANDBOX_DIR="${AI_SANDBOX_DIR:-$HOME/ai-projects/ai-sandbox}"
+export BOX_CALLER_PWD="$PWD"
 exec just --justfile "$AI_SANDBOX_DIR/Justfile" --working-directory "$AI_SANDBOX_DIR" "$@"

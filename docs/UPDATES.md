@@ -26,7 +26,7 @@ just verify
 
 Running sandboxes keep their old image until restarted — the running
 container is immutable. Restart the flavor with `clean
-<p>[-dsh|-chamber|-pi|-clean]` then `up <p>[-dsh|-chamber|-pi|-clean]` to pick
+<p>[-dsh|-ch|-pi|-clean]` then `up <p>[-dsh|-ch|-pi|-clean]` to pick
 up the new `:latest`; a fresh `just shell` only applies to a closed
 flavor.
 
@@ -60,7 +60,7 @@ Notes:
   project (they are built together). `IMAGE_TAG` accepts any tag on the
   standard `ai-<flavor>` image, not only dates.
 - `SANDBOX_IMAGE` in `.sandbox.env` is no longer read. The verb's suffix
-  (`-dsh`, `-chamber`, `-pi`, `-clean`, or bare) selects the image; a
+  (`-dsh`, `-ch`, `-pi`, `-clean`, or bare) selects the image; a
   stale line from an old template is ignored. Move any date pin to
   `IMAGE_TAG`.
 

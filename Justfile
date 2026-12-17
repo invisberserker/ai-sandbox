@@ -8,7 +8,7 @@
 #   just vm-up && just build && just verify
 #   just new proj-alpha && just up proj-alpha
 #   just new web-proj  && just up web-proj-dsh      (DeepSeek web UI)
-#   just new web-proj  && just up web-proj-chamber  (OpenChamber web UI)
+#   just new web-proj  && just up web-proj-ch       (OpenChamber web UI)
 #   just new tools     && just up tools-pi          (Pi coding agent TUI)
 #   just new tools     && just up tools-clean       (no agent CLI)
 # Weekly:   just bump-agents && just build && just verify
@@ -17,7 +17,7 @@
 #
 # FLAVORS: every project verb takes the project name with an optional
 # flavor suffix — `test` (OpenCode TUI), `test-dsh` (DeepSeek Harness),
-# `test-chamber` (OpenChamber web workspace, OpenCode engine), `test-pi`
+# `test-ch` (OpenChamber web workspace, OpenCode engine), `test-pi`
 # (Pi coding agent TUI), `test-clean` (ai-whiteboard, no agent CLI). All
 # mount the same ~/ai-projects/test dir;
 # the suffix namespaces containers/volumes/networks (the compose project
@@ -36,6 +36,7 @@ set dotenv-path := ".just.env"
 
 # Name resolution: CLI arg → $VM_NAME (shell beats .just.env) → "ai-box".
 vm_name    := env_var_or_default("VM_NAME", "ai-box")
+webui_port := env_var_or_default("WEBUI_PORT", "4080")
 repo_dir   := justfile_directory()
 repo_in_vm := "/mnt/projects/ai-sandbox" # the repo as seen INSIDE the VM
 cfg_root   := env_var("HOME") / ".config/ai-sandbox-projects"
@@ -69,6 +70,15 @@ _gateway_sync vm:
     vm="{{vm}}"
     [[ "$vm" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "invalid VM name '$vm'" >&2; exit 1; }
     bash "{{repo_dir}}/scripts/gateway-tokens.sh" "$vm"
+
+# internal: sync running -dsh/-ch containers to the VM's Caddy Web UI reverse proxy.
+[private]
+_webui_sync vm:
+    #!/bin/bash
+    set -euo pipefail
+    vm="{{vm}}"
+    [[ "$vm" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "invalid VM name '$vm'" >&2; exit 1; }
+    limactl shell "$vm" -- sudo bash "{{repo_in_vm}}/scripts/webui-sync.sh"
 
 # internal: create an APFS CoW snapshot of ~/ai-projects/<base> under ~/.ai-snapshots/<base>/<ts>
 # and prune to SANDBOX_SNAPSHOT_KEEP (default 3). Non-fatal on error; opt out with SANDBOX_SNAPSHOT=0.
@@ -127,7 +137,7 @@ sweep_relays vm project:
 
 # internal: docker compose against a project sandbox. The project arg may
 # carry a flavor suffix: `-dsh` selects the DeepSeek Harness override and
-# image, `-chamber` the OpenChamber override and image, `-pi` the Pi
+# image, `-ch` the OpenChamber override and image (`ai-chamber`), `-pi` the Pi
 # override and image, `-clean` ai-whiteboard, and the bare name is
 # OpenCode. The DIR is always the bare
 # name. This recipe runs on the MAC (guards check ~/ai-projects, the mount
@@ -150,11 +160,11 @@ compose vm project *args:
     [[ "$vm" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "invalid VM name '$vm'" >&2; exit 1; }
     [[ "$p" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || { echo "invalid project name '$p'" >&2; exit 1; }
     case "$p" in
-      *-dsh)     base="${p%-dsh}";     flavor="deepseek" ;;
-      *-chamber) base="${p%-chamber}"; flavor="chamber" ;;
-      *-pi)      base="${p%-pi}";      flavor="pi" ;;
-      *-clean)   base="${p%-clean}";   flavor="whiteboard" ;;
-      *)         base="$p";            flavor="opencode" ;;
+      *-dsh)   base="${p%-dsh}";   flavor="deepseek" ;;
+      *-ch)    base="${p%-ch}";    flavor="chamber" ;;
+      *-pi)    base="${p%-pi}";    flavor="pi" ;;
+      *-clean) base="${p%-clean}"; flavor="whiteboard" ;;
+      *)       base="$p";          flavor="opencode" ;;
     esac
     [[ "$base" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || { echo "invalid project name '$base'" >&2; exit 1; }
     d="$HOME/ai-projects/$base"
@@ -170,6 +180,8 @@ compose vm project *args:
         fi
         exit 1
     fi
+    # Ensure the read-only shared staging dir exists (0755 for virtiofs 65534:65534 inside Sysbox).
+    install -d -m 0755 "$cfg_dir/shared"
     # compose-style value: last assignment wins, inline comment stripped.
     env_value() { # env_value <file> <key>
         [ -f "$1" ] || return 0
@@ -212,8 +224,8 @@ compose vm project *args:
     # verb keeps honest failure reporting.
     rc=0
     limactl shell "$vm" -- bash -lc \
-      'cd "$1" && export SANDBOX_IMAGE="$2" SANDBOX_CFG_DIR="$3" && shift 3 && docker compose --env-file "$SANDBOX_CFG_DIR/.sandbox.env" "$@"' \
-      _ "$g" "ai-$flavor:${tag:-latest}" "$cfg_g" \
+      'cd "$1" && export SANDBOX_IMAGE="$2" SANDBOX_CFG_DIR="$3" COMPOSE_PROJECT_NAME="$4" WEBUI_PORT="$5" && shift 5 && docker compose --env-file "$SANDBOX_CFG_DIR/.sandbox.env" "$@"' \
+      _ "$g" "ai-$flavor:${tag:-latest}" "$cfg_g" "$p" "{{webui_port}}" \
       "${files[@]}" --project-directory . --project-name "$p" {{args}} || rc=$?
     case "{{args}}" in
         logs*\ -f\ *|logs*\ --follow\ *) [ "$rc" -eq 130 ] && exit 0 ;;
@@ -293,6 +305,7 @@ vm-up name=vm_name:
     # per-project phantom tokens on every boot.
     just -f {{justfile()}} seed-secrets "$vm"
     just -f {{justfile()}} _gateway_sync "$vm"
+    just -f {{justfile()}} _webui_sync "$vm"
     if [ "$vm" = "{{vm_name}}" ]; then
         echo "VM '$vm' up. Next: box build && box verify"
     else
@@ -393,7 +406,7 @@ verify name=vm_name:
 
 # ─── projects / sandboxes ─────────────────────────────────────────────────────
 
-# ls [VM] — tree of ~/ai-projects: projects, used flavors, live sandboxes, web UI URLs, expose relays.
+# ls [VM] — tree of ~/ai-projects: projects, used flavors, live sandboxes, web UI URLs, relays, shared files.
 [group('projects')]
 ls vm=vm_name:
     #!/bin/bash
@@ -479,7 +492,7 @@ ls vm=vm_name:
         while IFS= read -r d; do
             pname="${d##*/}"
             [ -f "{{cfg_root}}/$pname/.sandbox.env" ] || continue
-            for f in "" "-dsh" "-chamber" "-pi" "-clean"; do
+            for f in "" "-dsh" "-ch" "-pi" "-clean"; do
                 fname="${pname}${f}"
                 if have "$volumes" "${fname}_inner-docker-data"; then
                     state_for "$fname"
@@ -520,6 +533,7 @@ ls vm=vm_name:
     # names/commands never disturb the alignment of anything else.
     indent15="$(printf '%*s' 15 '')"
     saw_relays=0
+    saw_shared=0
     last="$(printf '%s\n' "$dirs" | tail -1)"
     while IFS= read -r d; do
         name="${d##*/}"
@@ -537,28 +551,40 @@ ls vm=vm_name:
             continue
         fi
         if [ "$vm_ok" != 1 ]; then continue; fi
+
+        # Check shared host files/dirs staged under ~/.config/ai-sandbox-projects/<name>/shared/
+        shared_dir="{{cfg_root}}/$name/shared"
+        shared_items=""
+        if [ -d "$shared_dir" ]; then
+            shared_items="$(find "$shared_dir" -mindepth 1 -maxdepth 1 ! -name '.*' 2>/dev/null | LC_ALL=C sort | while IFS= read -r sp; do
+                [ -n "$sp" ] || continue
+                sb="${sp##*/}"
+                if [ -d "$sp" ]; then printf '%s/\n' "$sb"; else printf '%s\n' "$sb"; fi
+            done | tr '\n' ' ' | sed 's/ *$//' || true)"
+        fi
+
         used=0
-        for f in "" "-dsh" "-chamber" "-pi" "-clean"; do
+        for f in "" "-dsh" "-ch" "-pi" "-clean"; do
             case "$f" in
-                "")         label="opencode" ;;
-                "-dsh")     label="dsh" ;;
-                "-chamber") label="chamber" ;;
-                "-pi")      label="pi" ;;
-                *)          label="clean" ;;
+                "")       label="opencode" ;;
+                "-dsh")   label="dsh" ;;
+                "-ch")    label="ch" ;;
+                "-pi")    label="pi" ;;
+                *)        label="clean" ;;
             esac
             fname="${name}${f}"
             if ! have "$volumes" "${fname}_inner-docker-data"; then continue; fi
             used=1
 
-            # More flavors after this one in the project? The flavor gets
-            # ├─ and its child guides keep a vertical │ in column 4.
+            # More flavors after this one in the project (or a project-level shared row)?
             later=""
             case "$f" in
-                "")         for g in -dsh -chamber -pi -clean; do if have "$volumes" "${name}${g}_inner-docker-data"; then later=1; fi; done ;;
-                "-dsh")     for g in -chamber -pi -clean; do if have "$volumes" "${name}${g}_inner-docker-data"; then later=1; fi; done ;;
-                "-chamber") for g in -pi -clean; do if have "$volumes" "${name}${g}_inner-docker-data"; then later=1; fi; done ;;
-                "-pi")      if have "$volumes" "${name}-clean_inner-docker-data"; then later=1; fi ;;
+                "")       for g in -dsh -ch -pi -clean; do if have "$volumes" "${name}${g}_inner-docker-data"; then later=1; fi; done ;;
+                "-dsh")   for g in -ch -pi -clean; do if have "$volumes" "${name}${g}_inner-docker-data"; then later=1; fi; done ;;
+                "-ch")    for g in -pi -clean; do if have "$volumes" "${name}${g}_inner-docker-data"; then later=1; fi; done ;;
+                "-pi")    if have "$volumes" "${name}-clean_inner-docker-data"; then later=1; fi ;;
             esac
+            if [ -n "$shared_items" ]; then later=1; fi
             if [ -n "$later" ]; then cg="├─"; vbar="│"; else cg="└─"; vbar=" "; fi
 
             # State colors the whole status, not just the glyph.
@@ -567,20 +593,12 @@ ls vm=vm_name:
             status="${scolor}${glyph} ${state_pad}${rc}"
             printf '%s %-10s   %s    %s\n' "${dc}${cbar}${cg}${rc}" "$label" "$status" "$hint"
 
-            # The web flavors show their macOS URL (the port from the
-            # project's flavor-agnostic .sandbox.env) in every state —
+            # The web flavors show their Caddy FQDN URL in every state —
             # `just ls` is where you look up where to point the browser.
             weburl=""
             case "$f" in
-                -dsh)
-                    port="$(sed -n 's/^DSH_PORT=//p' "$cfg_file" 2>/dev/null | tail -1 \
-                        | sed 's/[[:space:]]*#.*$//; s/^[[:space:]]*//; s/[[:space:]]*$//')"
-                    weburl="http://localhost:${port:-3080}"
-                    ;;
-                -chamber)
-                    port="$(sed -n 's/^CHAMBER_PORT=//p' "$cfg_file" 2>/dev/null | tail -1 \
-                        | sed 's/[[:space:]]*#.*$//; s/^[[:space:]]*//; s/[[:space:]]*$//')"
-                    weburl="http://localhost:${port:-3090}"
+                -dsh|-ch)
+                    weburl="http://${fname}.localhost:{{webui_port}}"
                     ;;
             esac
             relays="$(printf '%s\n' "$relaymap" | awk -v p="${fname}-expose-" '
@@ -632,7 +650,30 @@ ls vm=vm_name:
             fi
         done
         if [ "$used" = 0 ]; then
-            note_row "$cbar" "no sandboxes yet" "box up ${name}"
+            if [ -n "$shared_items" ]; then
+                printf '%s%s%s   %s\n' "${dc}${cbar}├─${rc}" "${dc}no sandboxes yet${rc}" "$(printf '%*s' 13 '')" "box up ${name}"
+            else
+                note_row "$cbar" "no sandboxes yet" "box up ${name}"
+            fi
+        fi
+        if [ -n "$shared_items" ]; then
+            sprefix="${dc}${cbar}└─${rc} ${dc}shared${rc}    "
+            scont="${dc}${cbar}${rc}            "
+            max=$(( cols - 13 ))
+            sline=""
+            for tok in $shared_items; do
+                if [ -z "$sline" ]; then
+                    sline="$tok"
+                elif [ $(( ${#sline} + 2 + ${#tok} )) -le "$max" ]; then
+                    sline="${sline}  ${tok}"
+                else
+                    printf '%s%s\n' "$sprefix" "$sline"
+                    sprefix="$scont"
+                    sline="$tok"
+                fi
+            done
+            if [ -n "$sline" ]; then printf '%s%s\n' "$sprefix" "$sline"; fi
+            saw_shared=1
         fi
     done < <(printf '%s\n' "$dirs")
 
@@ -641,6 +682,9 @@ ls vm=vm_name:
         printf '%s\n' "${gc}● up${rc}   ${yc}◐ one-off shell${rc}   ${dc}○ stopped (volumes kept)${rc}"
         if [ "$saw_relays" = 1 ]; then
             printf '%s\n' "${dc}relays = Mac → sandbox${rc}"
+        fi
+        if [ "$saw_shared" = 1 ]; then
+            printf '%s\n' "${dc}shared = Mac → /mnt/shared-ro (ro)${rc}"
         fi
     fi
 
@@ -668,7 +712,7 @@ new name:
         ''|*[!a-z0-9_-]*|[!a-z0-9]*)
             echo "project name '$p': start with a letter or digit; use lowercase letters, digits, - or _ (it is the compose project name)" >&2
             exit 1 ;;
-        *-dsh|*-chamber|*-pi|*-clean)
+        *-dsh|*-ch|*-pi|*-clean)
             suffix="${p##*-}"
             echo "project name '$p' ends in the reserved -$suffix flavor suffix — create the bare dir: box new ${p%-$suffix}, then: box up $p" >&2
             exit 1 ;;
@@ -677,6 +721,7 @@ new name:
     cfg="{{cfg_root}}/$p"
     mkdir -p "$d"
     install -d -m 0700 "{{cfg_root}}" "$cfg"
+    install -d -m 0755 "$cfg/shared"
     if [ -f "$d/.sandbox.env" ] && [ ! -f "$cfg/.sandbox.env" ]; then
         mv "$d/.sandbox.env" "$cfg/.sandbox.env"
         echo "migrated $d/.sandbox.env -> $cfg/.sandbox.env"
@@ -715,13 +760,13 @@ new name:
     fi
     echo "enter with:   box up $p          (OpenCode TUI; then: box attach $p)"
     echo "web UI:       box up $p-dsh      (DeepSeek Harness; URL printed after start)"
-    echo "web UI:       box up $p-chamber  (OpenChamber, OpenCode engine; URL + password after start)"
+    echo "web UI:       box up $p-ch       (OpenChamber, OpenCode engine; URL + password after start)"
     echo "agent TUI:    box up $p-pi       (Pi coding agent; run 'pi' inside)"
     echo "no agent:     box up $p-clean    (ai-whiteboard toolchains)"
 
 # Long agent sessions: `just up` + `just attach` + tmux inside.
 
-# shell NAME[-dsh|-chamber|-pi|-clean] [VM] — one-off session; refused if any container of that flavor is running.
+# shell NAME[-dsh|-ch|-pi|-clean] [VM] — one-off session; refused if any container of that flavor is running.
 [group('projects')]
 shell name vm=vm_name:
     #!/bin/bash
@@ -742,27 +787,27 @@ shell name vm=vm_name:
         exit 1
     fi
     case "$p" in
-      *-dsh)     base="${p%-dsh}" ;;
-      *-chamber) base="${p%-chamber}" ;;
-      *-pi)      base="${p%-pi}" ;;
-      *-clean)   base="${p%-clean}" ;;
-      *)         base="$p" ;;
+      *-dsh)   base="${p%-dsh}" ;;
+      *-ch)    base="${p%-ch}" ;;
+      *-pi)    base="${p%-pi}" ;;
+      *-clean) base="${p%-clean}" ;;
+      *)       base="$p" ;;
     esac
     just -f {{justfile()}} _snapshot "$base"
     just -f {{justfile()}} _gateway_sync "$vm"
     just -f {{justfile()}} compose "$vm" "$p" run --rm agent
 
-# The -dsh suffix starts the DeepSeek Harness flavor and -chamber the
-# OpenChamber flavor; both print their macOS URL after start (the dsh
+# The -dsh suffix starts the DeepSeek Harness flavor and -ch the
+# OpenChamber flavor; both print their Caddy URL after start (the dsh
 # first-auth token and the chamber UI password live in the startup logs:
-# `just logs <p>-dsh` / `just logs <p>-chamber`). -pi starts the Pi
+# `just logs <p>-dsh` / `just logs <p>-ch`). -pi starts the Pi
 # coding-agent TUI flavor (like the bare OpenCode flavor, it prints no
 # URL — run `pi` inside the sandbox). -clean starts
 # ai-whiteboard. Refused while a live `shell` session of that flavor holds
 # the store — its container shares the up sandbox's inner-docker-data, and
 # two inner dockerds corrupt it.
 
-# up NAME[-dsh|-chamber|-pi|-clean] [VM] — sandbox runs in the background; live context survives across days.
+# up NAME[-dsh|-ch|-pi|-clean] [VM] — sandbox runs in the background; live context survives across days.
 [group('projects')]
 up name vm=vm_name:
     #!/bin/bash
@@ -781,11 +826,11 @@ up name vm=vm_name:
     fi
     if ! printf '%s\n' "$running" | grep -qxF -- "$p-agent-1"; then
         case "$p" in
-          *-dsh)     base="${p%-dsh}" ;;
-          *-chamber) base="${p%-chamber}" ;;
-          *-pi)      base="${p%-pi}" ;;
-          *-clean)   base="${p%-clean}" ;;
-          *)         base="$p" ;;
+          *-dsh)   base="${p%-dsh}" ;;
+          *-ch)    base="${p%-ch}" ;;
+          *-pi)    base="${p%-pi}" ;;
+          *-clean) base="${p%-clean}" ;;
+          *)       base="$p" ;;
         esac
         just -f {{justfile()}} _snapshot "$base"
     fi
@@ -793,22 +838,18 @@ up name vm=vm_name:
     just -f {{justfile()}} compose "$vm" "$p" up -d
     case "$p" in
       *-dsh)
-        f="{{cfg_root}}/${p%-dsh}/.sandbox.env"
-        port="$(sed -n 's/^DSH_PORT=//p' "$f" 2>/dev/null | tail -1 \
-          | sed 's/[[:space:]]*#.*$//; s/^[[:space:]]*//; s/[[:space:]]*$//')"
-        echo "DSH web UI:  http://localhost:${port:-3080}"
+        just -f {{justfile()}} _webui_sync "$vm"
+        echo "DSH web UI:  http://${p}.localhost:{{webui_port}}"
         echo "first auth:  box logs $p — open the /deepseek?token=… link it prints"
         ;;
-      *-chamber)
-        f="{{cfg_root}}/${p%-chamber}/.sandbox.env"
-        port="$(sed -n 's/^CHAMBER_PORT=//p' "$f" 2>/dev/null | tail -1 \
-          | sed 's/[[:space:]]*#.*$//; s/^[[:space:]]*//; s/[[:space:]]*$//')"
-        echo "OpenChamber web UI:  http://localhost:${port:-3090}"
+      *-ch)
+        just -f {{justfile()}} _webui_sync "$vm"
+        echo "OpenChamber web UI:  http://${p}.localhost:{{webui_port}}"
         echo "UI password:         box logs $p — the launcher prints it on every boot"
         ;;
     esac
 
-# attach NAME[-dsh|-chamber|-pi|-clean] [VM] — shell into a running sandbox; exit stops nothing.
+# attach NAME[-dsh|-ch|-pi|-clean] [VM] — shell into a running sandbox; exit stops nothing.
 [group('projects')]
 attach name vm=vm_name:
     #!/bin/bash
@@ -825,7 +866,7 @@ attach name vm=vm_name:
 # raw TUI escape stream — it floods your terminal and can wedge the
 # keyboard protocol (docs/FAQ.md).
 
-# logs NAME[-dsh|-chamber|-pi|-clean] [VM] [-f] — print a running sandbox's log; -f follows.
+# logs NAME[-dsh|-ch|-pi|-clean] [VM] [-f] — print a running sandbox's log; -f follows.
 [group('projects')]
 logs name first="" second="":
     #!/bin/bash
@@ -867,7 +908,7 @@ logs name first="" second="":
     # comment there.
     just -f {{justfile()}} compose "$vm" "$p" logs --tail 100 $follow agent
 
-# clean NAME[-dsh|-chamber|-pi|-clean] [VM] — compose down for this flavor (containers, network, relays); volumes kept.
+# clean NAME[-dsh|-ch|-pi|-clean] [VM] — compose down for this flavor (containers, network, relays); volumes kept.
 [group('projects')]
 clean name vm=vm_name:
     #!/bin/bash
@@ -878,8 +919,21 @@ clean name vm=vm_name:
     [[ "$vm" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "invalid VM name '$vm'" >&2; exit 1; }
     just -f {{justfile()}} sweep_relays "$vm" "$p"
     just -f {{justfile()}} compose "$vm" "$p" down
+    case "$p" in
+      *-dsh|*-ch) just -f {{justfile()}} _webui_sync "$vm" ;;
+    esac
+    case "$p" in
+      *-dsh)   base="${p%-dsh}" ;;
+      *-ch)    base="${p%-ch}" ;;
+      *-pi)    base="${p%-pi}" ;;
+      *-clean) base="${p%-clean}" ;;
+      *)       base="$p" ;;
+    esac
+    if [ -n "$(find "{{cfg_root}}/$base/shared" -mindepth 1 -maxdepth 1 ! -name '.*' 2>/dev/null | head -1 || true)" ]; then
+        echo "note: shared files remain in /mnt/shared-ro for '$base' — clear with: box unshare $base"
+    fi
 
-# purge NAME[-dsh|-chamber|-pi|-clean] [VM] — tier-2 reset for this flavor: wipe its volumes; prompts y/N.
+# purge NAME[-dsh|-ch|-pi|-clean] [VM] — tier-2 reset for this flavor: wipe its volumes; prompts y/N.
 [group('projects')]
 purge name vm=vm_name:
     #!/bin/bash
@@ -892,6 +946,19 @@ purge name vm=vm_name:
     [ "$a" = "y" ] || exit 0
     just -f {{justfile()}} sweep_relays "$vm" "$p"
     just -f {{justfile()}} compose "$vm" "$p" down -v
+    case "$p" in
+      *-dsh|*-ch) just -f {{justfile()}} _webui_sync "$vm" ;;
+    esac
+    case "$p" in
+      *-dsh)   base="${p%-dsh}" ;;
+      *-ch)    base="${p%-ch}" ;;
+      *-pi)    base="${p%-pi}" ;;
+      *-clean) base="${p%-clean}" ;;
+      *)       base="$p" ;;
+    esac
+    if [ -n "$(find "{{cfg_root}}/$base/shared" -mindepth 1 -maxdepth 1 ! -name '.*' 2>/dev/null | head -1 || true)" ]; then
+        echo "note: shared files remain in /mnt/shared-ro for '$base' — clear with: box unshare $base"
+    fi
 
 # rollback NAME [TIMESTAMP] [VM] — list APFS snapshots or restore ~/ai-projects/NAME to TIMESTAMP.
 [group('projects')]
@@ -904,11 +971,11 @@ rollback name ts="" vm=vm_name:
     [[ "$p" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || { echo "invalid project name '$p'" >&2; exit 1; }
     [[ "$vm" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "invalid VM name '$vm'" >&2; exit 1; }
     case "$p" in
-      *-dsh)     base="${p%-dsh}" ;;
-      *-chamber) base="${p%-chamber}" ;;
-      *-pi)      base="${p%-pi}" ;;
-      *-clean)   base="${p%-clean}" ;;
-      *)         base="$p" ;;
+      *-dsh)   base="${p%-dsh}" ;;
+      *-ch)    base="${p%-ch}" ;;
+      *-pi)    base="${p%-pi}" ;;
+      *-clean) base="${p%-clean}" ;;
+      *)       base="$p" ;;
     esac
     [[ "$base" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || { echo "invalid project name '$base'" >&2; exit 1; }
     d="$HOME/ai-projects/$base"
@@ -930,7 +997,7 @@ rollback name ts="" vm=vm_name:
     if [ "$(limactl list "$vm" --format '{{"{{"}}.Status{{"}}"}}' 2>/dev/null || true)" = "Running" ]; then
         active="$(limactl shell "$vm" -- bash -lc '
           b="$1"
-          for s in "" "-dsh" "-chamber" "-pi" "-clean"; do
+          for s in "" "-dsh" "-ch" "-pi" "-clean"; do
             docker ps --filter "label=com.docker.compose.project=${b}${s}" --filter status=running --format "{{"{{"}}.Names{{"}}"}}"
           done
         ' _ "$base" 2>/dev/null || true)"
@@ -1011,7 +1078,7 @@ activate vm=vm_name:
 # AND live `just shell` sessions. Conflict on a taken VM port → the
 # error suggests another Mac-side number.
 
-# expose NAME[-dsh|-chamber|-pi|-clean] [HOST[:CONTAINER]] [VM] — forward one sandbox port to macOS localhost.
+# expose NAME[-dsh|-ch|-pi|-clean] [HOST[:CONTAINER]] [VM] — forward one sandbox port to macOS localhost.
 [group('projects')]
 expose name spec="" vm=vm_name:
     #!/bin/bash
@@ -1087,7 +1154,7 @@ expose name spec="" vm=vm_name:
            --label "ai-sandbox.target=agent:$target" \
            alpine/socat "tcp-listen:$host,fork,reuseaddr" "tcp:agent:$target" >/dev/null; then
         echo "could not claim VM port $host (a window or another relay holds it?)" >&2
-        echo "note: the VM gateway :4000 and mirror :5000 are reserved — cannot be exposed" >&2
+        echo "note: the VM gateway :4000, web UI proxy :{{webui_port}}, and mirror :5000 are reserved — cannot be exposed" >&2
         echo "try another Mac-side number:  box expose $p ALT:$target" >&2
         exit 1
       fi
@@ -1101,7 +1168,7 @@ expose name spec="" vm=vm_name:
 #   just unexpose test          every relay of that flavor
 #   just unexpose --all         every relay on the VM ("start clean")
 
-# unexpose NAME[-dsh|-chamber|-pi|-clean] [HOST[:CONTAINER]] [VM] — release relays; `--all` = every relay on the VM.
+# unexpose NAME[-dsh|-ch|-pi|-clean] [HOST[:CONTAINER]] [VM] — release relays; `--all` = every relay on the VM.
 [group('projects')]
 unexpose name spec="" vm=vm_name:
     #!/bin/bash
@@ -1174,19 +1241,44 @@ unexpose name spec="" vm=vm_name:
         ' _ "$p" "$key"
     fi
 
+# share NAME [-r] [PATH] — share a host file or directory read-only into /mnt/shared-ro (no PATH = list).
+[group('projects')]
+[positional-arguments]
+share *args:
+    #!/bin/bash
+    set -euo pipefail
+    export BOX_CALLER_PWD="${BOX_CALLER_PWD:-{{invocation_directory()}}}"
+    bash "{{repo_dir}}/scripts/share.sh" "$@"
+
+# unshare NAME [ITEM] | --all — remove ephemerally shared host files from /mnt/shared-ro.
+[group('projects')]
+[positional-arguments]
+unshare *args:
+    #!/bin/bash
+    set -euo pipefail
+    bash "{{repo_dir}}/scripts/unshare.sh" "$@"
+
 # ─── web flavors (+ pi) ────────────────────────────────────────────────────────
-# The dsh and chamber flavors are suffixes, not verb families: `just up
-# <p>-dsh` / `just up <p>-chamber`, `just clean <p>-chamber`, `just logs
-# <p>-dsh` (first-auth token) / `just logs <p>-chamber` (UI password),
-# `just purge <p>-dsh`, `just expose <p>-chamber HOST[:PORT]`.
-# Where do you find the web URLs? `just ls` shows them per project (from
-# the flavor-agnostic .sandbox.env), and the verbs that own a moment in
-# time print them too: `up` after start, `logs` on every boot.
+# The dsh and ch flavors are suffixes, not verb families: `just up
+# <p>-dsh` / `just up <p>-ch`, `just clean <p>-ch`, `just logs
+# <p>-dsh` (first-auth token) / `just logs <p>-ch` (UI password),
+# `just purge <p>-dsh`, `just expose <p>-ch HOST[:PORT]`.
+# Where do you find the web URLs? `just ls` shows them per project
+# (`http://<proj>-dsh.localhost:4080` / `http://<proj>-ch.localhost:4080`),
+# and `up` / `logs` print them too.
 # The pi flavor follows the same suffix model but is a TUI (like the
 # bare opencode flavor): `just up <p>-pi`, then run `pi` inside; no URL,
 # no password, nothing to print after start.
 
 # ─── secrets / gateway ────────────────────────────────────────────────────────
+
+# audit [NAME] [-f] [-n N] [--denied] [--summary] [--raw] — inspect or stream gateway audit logs.
+[group('secrets')]
+[positional-arguments]
+audit *args:
+    #!/bin/bash
+    set -euo pipefail
+    bash "{{repo_dir}}/scripts/audit.sh" "{{vm_name}}" "$@"
 
 # seed-secrets [VM] — stream ~/.ai-secrets/ai-gateway.env into VM RAM (/run) and restart the gateway.
 [group('secrets')]
@@ -1221,13 +1313,16 @@ gateway-reload name=vm_name:
     # on the Mac's disk.
     limactl copy "{{repo_dir}}/gateway/Caddyfile" "$vm:/tmp/ai-gateway-Caddyfile"
     limactl copy "{{repo_dir}}/gateway/tokens.placeholder.caddy" "$vm:/tmp/ai-gateway-tokens.placeholder.caddy"
+    limactl copy "{{repo_dir}}/gateway/webui.Caddyfile" "$vm:/tmp/ai-webui-Caddyfile"
     limactl shell "$vm" -- sudo bash -lc '
       set -euo pipefail
       install -d -m 0750 /etc/ai-gateway
       install -d -m 0700 /run/ai-gateway
+      install -d -m 0755 /etc/ai-webui /run/ai-webui
       install -m 0644 /tmp/ai-gateway-Caddyfile /etc/ai-gateway/Caddyfile
       install -m 0600 /tmp/ai-gateway-tokens.placeholder.caddy /etc/ai-gateway/tokens.placeholder.caddy
-      rm -f /tmp/ai-gateway-Caddyfile /tmp/ai-gateway-tokens.placeholder.caddy
+      install -m 0644 /tmp/ai-webui-Caddyfile /etc/ai-webui/Caddyfile
+      rm -f /tmp/ai-gateway-Caddyfile /tmp/ai-gateway-tokens.placeholder.caddy /tmp/ai-webui-Caddyfile
       [ -f /run/ai-gateway/tokens.caddy ] || install -m 0600 /etc/ai-gateway/tokens.placeholder.caddy /run/ai-gateway/tokens.caddy
       [ -f /run/ai-gateway/secrets.env ] || install -m 0600 /dev/null /run/ai-gateway/secrets.env
       # Refresh docker0'"'"'s address for the {$DOCKER_GATEWAY} bind in case
@@ -1247,6 +1342,7 @@ gateway-reload name=vm_name:
       fi
     '
     just -f {{justfile()}} _gateway_sync "$vm"
+    just -f {{justfile()}} _webui_sync "$vm"
 
 # ─── last resort ──────────────────────────────────────────────────────────────
 

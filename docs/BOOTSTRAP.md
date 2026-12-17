@@ -159,24 +159,25 @@ container in, gone at exit. (Never `shell` into a flavor that's already
 
 ```bash
 just new dsh-proj
-just up dsh-proj-dsh      # prints http://localhost:3080
+just up dsh-proj-dsh      # prints http://dsh-proj-dsh.localhost:4080
 ```
 
-Open the URL in a macOS browser. The UI runs inside the sysbox sandbox;
+Open the URL in a macOS browser. The UI runs inside the sysbox sandbox
+and is routed by the VM-side Caddy Web UI proxy (`ai-webui.service`);
 the VM stays agent-less. See [AGENT-CONFIG.md](AGENT-CONFIG.md) for the
-DSH model wiring and per-project `DSH_PORT` planning.
+DSH model wiring.
 
 ### OpenChamber web workspace (OpenCode engine)
 
 ```bash
 just new chamber-proj
-just up chamber-proj-chamber   # prints http://localhost:3090 + the password hint
+just up chamber-proj-ch   # prints http://chamber-proj-ch.localhost:4080 + password hint
 ```
 
 Same web-app shape, OpenCode engine: an independent MIT workspace
 (bundled server, PWA, mobile pairing through an end-to-end-encrypted
 outbound relay) wired to the same two gateway routes. The UI password
-is printed on every boot (`just logs <p>-chamber`) or fixed via
+is printed on every boot (`just logs <p>-ch`) or fixed via
 `CHAMBER_UI_PASSWORD`. See [AGENT-CONFIG.md](AGENT-CONFIG.md) → Flavor:
 chamber.
 
@@ -227,7 +228,7 @@ sandbox's. Three files, three different consumers, no merging:
 | File | Where it lives | Who reads it | Enters the sandbox? |
 | --- | --- | --- | --- |
 | `.env` | `~/ai-projects/<name>/` | your application only | only if your app loads it |
-| `.sandbox.env` | `~/.config/ai-sandbox-projects/<name>/` | docker compose (via `--env-file` on `/mnt/sandbox-cfg:ro`) | not as a file — compose only substitutes its `${VAR}` placeholders when rendering the config; a value enters only where the compose files interpolate it into `environment:` (e.g. `DSH_PORT` in the dsh override, `CHAMBER_UI_PASSWORD` in the chamber override) |
+| `.sandbox.env` | `~/.config/ai-sandbox-projects/<name>/` | docker compose (via `--env-file` on `/mnt/sandbox-cfg:ro`) | not as a file — compose only substitutes its `${VAR}` placeholders when rendering the config; a value enters only where the compose files interpolate it into `environment:` (e.g. `DSH_TRUSTED_HOSTS` in the dsh override, `CHAMBER_UI_PASSWORD` in the chamber override) |
 | `.ai.env` | `~/.config/ai-sandbox-projects/<name>/` | compose `env_file` block (via `/mnt/sandbox-cfg:ro`) | yes — every line is injected into the container at start |
 
 When you do want a `.ai.env` — entrypoint knobs, tool env, proxy vars,
@@ -267,7 +268,7 @@ just up proj-alpha
 just attach proj-alpha
 ```
 
-Mac `localhost:N` maps to sandbox port N. The `-dsh` and `-chamber`
+Mac `localhost:N` maps to sandbox port N. The `-dsh` and `-ch`
 flavors use their own `DSH_PORT_BASE` / `CHAMBER_PORT_BASE` windows
 (also only when `SANDBOX_PORTS=1`); the `-pi` flavor, like the bare one,
 uses the plain `PORT_BASE` window. For one-off or
@@ -330,7 +331,7 @@ Notes:
 - Something's off: `just verify`, then [RUNBOOK.md](RUNBOOK.md)
 - Every verb on one page: [COMMANDS.md](COMMANDS.md)
 - Mac ergonomics & `.git` guard (`box` shim, zsh completion): [HOST-SETUP.md](HOST-SETUP.md)
-- Reset one flavor: `just clean <p>[-dsh|-chamber|-pi|-clean]` / `just purge <p>[-dsh|-chamber|-pi|-clean]`
+- Reset one flavor: `just clean <p>[-dsh|-ch|-pi|-clean]` / `just purge <p>[-dsh|-ch|-pi|-clean]`
 - Restore workspace from auto APFS snapshot: `just rollback <p>`
 - Nuke & pave the VM: `just vm-rebuild`
 - Change VM size: set `cpus`/`memory`/`disk` in `.lima.env`, then `just vm-rebuild`

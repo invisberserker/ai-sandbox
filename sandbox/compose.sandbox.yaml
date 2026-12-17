@@ -19,7 +19,7 @@
 # your app reads — is never consulted by the sandbox tooling. Named volumes
 # are namespaced by the compose project name, so this SAME file serves
 # every project unchanged — and every FLAVOR: the Justfile passes
-# --project-name <dir>[-dsh|-chamber|-pi|-clean], so the opencode, dsh,
+# --project-name <dir>[-dsh|-ch|-pi|-clean], so the opencode, dsh,
 # chamber, pi and clean sandboxes of one dir coexist as separate compose
 # projects (disjoint containers/volumes/networks) over the same /workspace
 # bind. The suffix selects the flavor image via the SANDBOX_IMAGE env the
@@ -173,7 +173,7 @@ services:
     # start, while --env-file .sandbox.env only feeds compose's ${VAR}
     # substitution when rendering the config — that file is never
     # injected wholesale (a knob enters the container only where the
-    # compose files interpolate it into `environment:`, e.g. DSH_PORT
+    # compose files interpolate it into `environment:`, e.g. DSH_TRUSTED_HOSTS
     # in compose.dsh.yaml). If both set the same var, `environment:`
     # wins over `env_file:`.
     env_file:
@@ -182,11 +182,17 @@ services:
 
     volumes:
       # Source code: the project dir on the Mac (~/ai-projects/<name>),
-      # shared into the VM over lima virtiofs, bind-mounted here. This is
-      # the ONLY host path a sandbox can see.
+      # shared into the VM over lima virtiofs, bind-mounted here.
       - type: bind
         source: .
         target: /workspace
+      # Ephemeral host files/directories shared via `box share <proj> ...`
+      # (staged under ~/.config/ai-sandbox-projects/<proj>/shared/ and
+      # mounted read-only at /mnt/shared-ro).
+      - type: bind
+        source: ${SANDBOX_CFG_DIR:-/nonexistent}/shared
+        target: /mnt/shared-ro
+        read_only: true
       # Private inner docker state — survives OS-level sandbox resets (tier 1
       # in the ephemerality ladder below), so images the agent pulled
       # (postgres, redis, ...) stay cached for the flavor. ONE daemon at
@@ -253,10 +259,10 @@ volumes:
 
 # =============================================================================
 # EPHEMERALITY LADDER (three reset tiers)
-#   1. just shell <p>[-dsh|-chamber|-pi|-clean] — fresh container OS every run: global
+#   1. just shell <p>[-dsh|-ch|-pi|-clean] — fresh container OS every run: global
 #      packages, /etc edits, rogue cronjobs all vanish; source, caches,
 #      inner images, agent config and web-UI state persist on volumes.
-#   2. just purge <p>[-dsh|-chamber|-pi|-clean] — also wipes that flavor's volumes (inner
+#   2. just purge <p>[-dsh|-ch|-pi|-clean] — also wipes that flavor's volumes (inner
 #      images, build caches, agent state; the -dsh form includes dsh-home,
 #      the -pi form pi-home).
 #   3. just nuke                 — deletes the entire VM. Survivors: source and
@@ -264,16 +270,18 @@ volumes:
 # =============================================================================
 #
 # =============================================================================
-# WEB-UI FLAVOR OVERRIDES (dsh + chamber)
+# WEB-UI FLAVOR OVERRIDES (dsh + ch)
 #   Both web flavors run their UI inside this sandbox as the image CMD and
-#   get their own compose override, merged by the Justfile after this file:
+#   get their own compose override, merged by the Justfile after this file.
+#   A VM-side Caddy proxy (ai-webui.service on 127.0.0.1:${WEBUI_PORT:-4080})
+#   routes hostnames to each running container's compose IP:port — raw UI
+#   ports are not published on VM loopback:
 #     just up <project>-dsh      → sandbox/compose.dsh.yaml
-#       publishes 127.0.0.1:${DSH_PORT}:3080, mounts the dsh-home volume;
+#       http://<project>-dsh.localhost:4080, mounts the dsh-home volume;
 #       first-auth token via `just logs <p>-dsh`.
-#     just up <project>-chamber  → sandbox/compose.chamber.yaml
-#       publishes 127.0.0.1:${CHAMBER_PORT}:3000, no extra volume (state
-#       rides home-config/home-local); UI password via `just logs
-#       <p>-chamber`.
+#     just up <project>-ch       → sandbox/compose.chamber.yaml
+#       http://<project>-ch.localhost:4080, no extra volume (state rides
+#       home-config/home-local); UI password via `just logs <p>-ch`.
 #   With SANDBOX_PORTS=1 each also merges its own dev-window file
 #   (compose.dsh.ports.yaml / compose.chamber.ports.yaml) whose
 #   `ports: !override` REPLACES the opencode window from

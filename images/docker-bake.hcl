@@ -16,7 +16,7 @@
 #   ai-opencode     bare project name; OpenCode TUI + baked opencode.json
 #                    (DeepSeek default + OpenCode Go endpoint-overrides)
 #   ai-deepseek     -dsh suffix; DeepSeek Harness web UI + baked web profile
-#   ai-chamber      -chamber suffix; OpenChamber web workspace (independent
+#   ai-chamber      -ch suffix; OpenChamber web workspace (independent
 #                    MIT GUI around the OpenCode engine; @openchamber/web
 #                    bundles its matching OpenCode server) + the SAME baked
 #                    opencode.json as the opencode flavor
@@ -61,7 +61,7 @@ variable "TYPESCRIPT_VERSION" {
 
 # --- shared toolchains (monthly-ish cadence — `just bump-all`) ---------------------
 variable "UV_VERSION" {
-  default = "0.13.16"
+  default = "0.13.17"
 }
 # Python stays on 3.14, not 3.15 (checked 2026-12): the core data stack
 # has 3.15 wheels, but TensorFlow 2.22, ONNX Runtime 1.32 and

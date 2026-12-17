@@ -20,19 +20,19 @@ Read this before debugging any port.
     `SANDBOX_PORTS=1` + `PORT_BASE`/`PORT_BASE_END` in the project's
     `.sandbox.env` — the Justfile merges `sandbox/compose.ports.yaml` on
     `just up`, publishing your window AS-IS (sandbox port N → Mac
-    localhost:N). The DSH and OpenChamber UIs are always published; with
-    the same switch on, the `-dsh`/`-chamber` flavors replace the base
-    window with their own (`DSH_PORT_BASE`/`CHAMBER_PORT_BASE`), so all
-    flavors of one dir coexist (the `-pi` flavor, like the bare one,
-    keeps the base window).
+    localhost:N). The DSH and OpenChamber UIs are routed separately by
+    Caddy on VM port `4080` (`WEBUI_PORT`); with `SANDBOX_PORTS=1` on,
+    the `-dsh`/`-ch` flavors replace the base window with their own
+    (`DSH_PORT_BASE`/`CHAMBER_PORT_BASE`), so all flavors of one dir
+    coexist (the `-pi` flavor, like the bare one, keeps the base window).
   - **ad-hoc relay** (any port, any time, live `shell` sessions too):
     `just expose <name> [HOST:CONTAINER]` — a throwaway socat relay on
     the project's own network, targeting the compose service name (a
     sandbox recreate is absorbed via DNS). `just expose <name>` (no
     spec) lists what the sandbox is listening on; `just unexpose`
     releases relays (`--all` = every relay on the VM). The VM's own
-    listeners (gateway `:4000`, mirror `:5000`) are reserved — claiming
-    them fails loudly.
+    listeners (gateway `:4000`, Web UI proxy `:4080`, mirror `:5000`) are
+    reserved — claiming them fails loudly.
 - Rule of thumb when a port doesn't appear on the Mac: figure out which of
   the two boxes it bound in. `limactl shell ai-box` + `ss -ltn` inside the
   VM shows layer 2; relays show up as containers named
@@ -40,13 +40,13 @@ Read this before debugging any port.
   the window, a binding address, or an un-exposed port. Dev servers must
   bind `0.0.0.0` inside the sandbox (`vite --host`) — loopback-only
   listeners are invisible to any publish or relay.
-- The web-UI flavors are their own case: `just up <p>-dsh` publishes
-  `127.0.0.1:${DSH_PORT}:3080` and `just up <p>-chamber` publishes
-  `127.0.0.1:${CHAMBER_PORT}:3000` on the VM, which lima forwards to
-  macOS `localhost:${DSH_PORT}` / `localhost:${CHAMBER_PORT}`. The
-  launchers bind the sandbox's non-loopback address (chamber:
-  `0.0.0.0:3000`) so the DNAT can reach them — the UIs are gated (dsh:
-  boot token; chamber: UI password in `just logs <p>-chamber`).
+- The web-UI flavors are fronted by the VM-side Caddy reverse proxy
+  (`ai-webui.service` on `127.0.0.1:4080`), which lima forwards to macOS
+  `127.0.0.1:4080`. `just up <p>-dsh` routes `http://<p>-dsh.localhost:4080`
+  to the container's `:3080` over the compose network, and `just up <p>-ch`
+  routes `http://<p>-ch.localhost:4080` to `:3000` — no raw UI ports are
+  published on VM loopback, and the UIs remain gated (dsh: boot token;
+  ch: UI password in `just logs <p>-ch`).
 
 **Worked example — fullstack web app, TUI and web flavors up.** Project
 `webapp`, vite on sandbox :5173, API on :5174. In
@@ -60,8 +60,8 @@ PORT_BASE_END=5199
 
 `just up webapp` → Mac `http://localhost:5173` (vite) and `:5174` (API).
 `just up webapp-dsh` → the DSH flavor's dev servers appear inside
-`DSH_PORT_BASE..` instead (default 3200-3399) plus the DSH UI on
-`localhost:3080`. A port outside any window — say the agent starts a
+`DSH_PORT_BASE..` instead (default 3200-3399) while the DSH UI stays at
+`http://webapp-dsh.localhost:4080`. A port outside any window — say the agent starts a
 demo on :8080 — is one command: `just expose webapp 8080`. Two sandboxes
 claiming the same Mac port collide like host docker: loud
 "port already allocated" — re-window one or `expose` on another number
@@ -106,7 +106,7 @@ The entrypoint prints `[sandbox-init] ERROR ... Log tail:` — read it.
   the same store. The `shell` recipe refuses to start while that flavor
   is `up` (or a forgotten `shell` session still holds the store) — the
   guard exists to prevent exactly this. If you hit it via raw docker
-  anyway: `just purge <p>[-dsh|-chamber|-pi|-clean]`. Painful once, then never again.
+  anyway: `just purge <p>[-dsh|-ch|-pi|-clean]`. Painful once, then never again.
 
 ## DNS: nested containers can't resolve
 
@@ -420,14 +420,14 @@ Notes:
 - `just verify` should show `/deepseek` reaches the upstream. A 403 means
   the route is wrong; 401 means the real key is missing on the VM.
 - If you open the UI via a different hostname/port, DSH's Host/Origin
-  fence rejects it. Use `http://localhost:${DSH_PORT}`, or put the extra
-  authority in `DSH_TRUSTED_HOSTS` in
+  fence rejects it. Use `http://<project>-dsh.localhost:4080`, or put the
+  extra authority in `DSH_TRUSTED_HOSTS` in
   `~/.config/ai-sandbox-projects/<project>/.sandbox.env`
   (space-separated; `just clean <project>-dsh` + `just up <project>-dsh`
   after changing it).
 - If the page is unreachable on the Mac, check that `just up <project>-dsh`
-  is used, that `DSH_PORT` is unique, and that the VM's
-  `127.0.0.1:${DSH_PORT}` is listening (`ss -ltn` on the VM).
+  is used, that `systemctl status ai-webui` is active on the VM, and
+  that `127.0.0.1:4080` is listening (`ss -ltn` on the VM).
 
 ## "disk full" on the VM
 
@@ -443,7 +443,7 @@ du -sh /mnt/projects/*                              # source (should be small �
                                                     #  node_modules in the tree)
 ```
 
-Fixes: `just clean <stale-project>[-dsh|-chamber|-pi|-clean]` (or `purge` if the
+Fixes: `just clean <stale-project>[-dsh|-ch|-pi|-clean]` (or `purge` if the
 project-flavor is dead), `docker image prune` on the VM. The build-cache
 redirect exists so
 `target/` and `node_modules` DON'T land in the Mac tree — if they do,
@@ -495,8 +495,8 @@ Reading a stuck boot (things the probe clock won't tell you):
 
 ## Escalation ladder (when something is deeply wedged)
 
-1. `just clean <p>[-dsh|-chamber|-pi|-clean]` → retry `shell`
-2. `just purge <p>[-dsh|-chamber|-pi|-clean]` → retry (drops inner images/caches/agent
+1. `just clean <p>[-dsh|-ch|-pi|-clean]` → retry `shell`
+2. `just purge <p>[-dsh|-ch|-pi|-clean]` → retry (drops inner images/caches/agent
    state; the -dsh form also drops dsh-home, the -pi form pi-home)
 3. fallback runtime profile (see above) for *that project*
 4. `just vm-rebuild`

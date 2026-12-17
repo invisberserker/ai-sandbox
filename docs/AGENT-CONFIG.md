@@ -162,7 +162,7 @@ Sandboxes created before this list was baked keep their old
 in the OpenChamber UI (Settings → Providers → enable toggle OFF for
 OpenAI and OpenCode Zen — the toggle writes this exact field to that
 project's volume config) or by hand-editing
-`/root/.config/opencode/opencode.json`; or `just purge <project>-chamber`
+`/root/.config/opencode/opencode.json`; or `just purge <project>-ch`
 to re-seed.
 
 **Re-enabling OpenAI later (when you have a real key).** This is the
@@ -350,16 +350,15 @@ that is also where the first-auth `/deepseek?token=…` link lives.
 
 The container command is `/usr/local/bin/dsh-web`, which binds the DSH web
 server to the sandbox's eth0 address on port 3080, trusts
-`localhost:${DSH_PORT}`, and advertises `http://localhost:${DSH_PORT}/`.
-The compose override publishes `127.0.0.1:${DSH_PORT}:3080` on the VM;
-lima forwards it to the Mac.
+`<project>-dsh.localhost:4080`, and advertises
+`http://<project>-dsh.localhost:4080/`. The VM-side Caddy Web UI proxy
+(`ai-webui.service` on `127.0.0.1:4080`) routes that hostname to the
+container over its compose network with no raw UI port published.
 
-Each concurrent DSH project needs its own `DSH_PORT` in
-`~/.config/ai-sandbox-projects/<project>/.sandbox.env` (3080, 3081,
-3082, ...). The DSH UI port is always
-published; the dev-server window (`DSH_PORT_BASE`) is opt-in with
-`SANDBOX_PORTS=1` and needs its own range per concurrent DSH project.
-Other flavors ignore both.
+Multiple concurrent DSH projects share port `4080` cleanly via distinct
+hostnames (`http://<project>-dsh.localhost:4080`). The dev-server window
+(`DSH_PORT_BASE`) is opt-in with `SANDBOX_PORTS=1` and needs its own
+range per concurrent DSH project. Other flavors ignore both.
 
 Useful commands:
 
@@ -476,7 +475,7 @@ DSH is meant to run in the sandbox. Running it on macOS directly would
 bypass the sysbox boundary; the gateway would still protect the DeepSeek
 key, but the agent would have macOS filesystem access. Use the flavor.
 
-## Flavor: chamber (`ai-chamber`, `-chamber` suffix)
+## Flavor: chamber (`ai-chamber`, `-ch` suffix)
 
 This is the **OpenChamber web workspace** (openchamber.dev — an
 independent MIT project, not an opencode fork) running inside a sysbox
@@ -485,24 +484,25 @@ pin governs the whole stack: `OPENCHAMBER_VERSION` in
 `images/docker-bake.hcl` covers both the workspace and its bundled
 OpenCode server (the `OPENCODE_VERSION` pin belongs to the TUI flavor
 alone). The VM stays agent-less; the browser on macOS reaches the
-sandbox through a published port.
+sandbox through the VM-side Caddy Web UI proxy (`ai-webui.service`).
 
 ### Start it
 
 ```bash
 just new chamber-proj
-just up chamber-proj-chamber
-# prints http://localhost:3090 and the password hint
+just up chamber-proj-ch
+# prints http://chamber-proj-ch.localhost:4080 and the password hint
 ```
 
 Open that URL in a browser on the Mac. The launcher
 (`/usr/local/bin/chamber-web`) prints the UI password on every boot —
-`just logs chamber-proj-chamber` shows it. Set `CHAMBER_UI_PASSWORD` in
+`just logs chamber-proj-ch` shows it. Set `CHAMBER_UI_PASSWORD` in
 `~/.config/ai-sandbox-projects/<project>/.sandbox.env` for a stable
-password across container recreates. Each concurrent chamber project
-needs its own `CHAMBER_PORT` (3090, 3091, 3092, ...); the dev-server
-window (`CHAMBER_PORT_BASE`) is opt-in with `SANDBOX_PORTS=1` and needs
-its own range. Other flavors ignore both.
+password across container recreates. Multiple concurrent `-ch` projects
+share port `4080` cleanly via distinct hostnames
+(`http://<project>-ch.localhost:4080`); the dev-server window
+(`CHAMBER_PORT_BASE`) is opt-in with `SANDBOX_PORTS=1` and needs its own
+range. Other flavors ignore both.
 
 The browser can install the workspace as a **PWA** (address-bar
 "Install" — localhost is a secure context). OpenChamber's mobile apps
@@ -720,7 +720,7 @@ dummy `OPENCODE_API_KEY`.
   confirm the provider base URL is `/deepseek/v1` and `DEEPSEEK_API_KEY`
   is the phantom token.
 - **DSH rejects the Host header** — the launcher trusts
-  `localhost:${DSH_PORT}`; if you open a different hostname/port, add a
+  `<project>-dsh.localhost:4080`; if you open a different hostname/port, add a
   `DSH_TRUSTED_HOSTS` env or adjust `compose.dsh.yaml`.
 - **Pi OpenCode Go model 404s / phantom token reaches the real upstream** — the
   catalog rewrite was undone or never applied. The usual cause is a

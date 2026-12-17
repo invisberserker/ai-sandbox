@@ -1,0 +1,30 @@
+# =============================================================================
+# AI Web UI reverse proxy — hostname routing for -dsh and -ch sandboxes
+# =============================================================================
+# WHAT THIS IS
+#   Routes named local origins (`http://<proj>-dsh.localhost:4080` and
+#   `http://<proj>-ch.localhost:4080`) on VM loopback to each running Web UI
+#   container's isolated compose-network IP:port without publishing raw
+#   container Web UI ports (`DSH_PORT`/`CHAMBER_PORT`) on the VM.
+#
+#   Runs as a separate systemd unit (`ai-webui.service`) with its own admin
+#   socket and NO `secrets.env` in its process environment, keeping
+#   `ai-gateway.service` isolated and untouched during Web UI reloads.
+# =============================================================================
+{
+	admin unix//var/lib/caddy-webui/admin.sock
+	auto_https off
+	servers {
+		protocols h1
+	}
+}
+
+http://:{$WEBUI_PORT:4080} {
+	bind 127.0.0.1
+
+	import /run/ai-webui/routes.caddy
+
+	handle {
+		respond "ai-webui: no running web UI for host {http.request.host} — check `box ls` or run `box up <proj>-dsh` / `box up <proj>-ch`\n" 404
+	}
+}

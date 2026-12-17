@@ -26,7 +26,7 @@ every daemon pulls through the VM's registry-mirror cache (the
 via the entrypoint's `--registry-mirror`), so an image is fetched from
 Docker Hub once and served at disk speed to every other project. Disk
 duplication per project-flavor remains by design — `just purge
-<dead-project>[-dsh|-chamber|-pi|-clean]` reclaims it.
+<dead-project>[-dsh|-ch|-pi|-clean]` reclaims it.
 
 Deep dive: [ARCHITECTURE.md](ARCHITECTURE.md) §"Registry mirror".
 
@@ -115,7 +115,7 @@ split:
   `PORT_BASE`/`PORT_BASE_END` in the project's `.sandbox.env`, covering
   your app's contiguous dev ports. Identity mapping — sandbox port N
   appears on Mac localhost:N — published on every `just up`. With the same
-  switch on, the `-dsh`/`-chamber` flavors get their own windows
+  switch on, the `-dsh`/`-ch` flavors get their own windows
   (`DSH_PORT_BASE`/`CHAMBER_PORT_BASE`), so all flavors of one dir
   coexist (the `-pi` flavor, like the bare one, keeps the base window).
 - **Imperative relay** (`kubectl port-forward` style): `just expose
