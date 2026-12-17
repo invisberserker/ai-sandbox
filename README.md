@@ -193,6 +193,7 @@ agent-less in all cases.
 | Apply gateway / Web UI proxy route edits | `just gateway-reload` |
 | Health check | `just verify` / `just status` |
 | Reset one flavor | `just clean <name>[-dsh|-ch|-pi|-clean]` (keep data) / `just purge <name>[-dsh|-ch|-pi|-clean]` (wipe) |
+| Allow agent to push on a YOLO project | `SANDBOX_ALLOW_GIT_PUSH=1` in `.sandbox.env` + deploy key in `.ai.env` ([SECURITY.md](docs/SECURITY.md#yolo--agent-managed-git-push--merge-from-sandbox)) |
 | Rebuild the VM | `just vm-rebuild` |
 | Custom or second VM name | append it: `just up proj-alpha my-box` — or set `VM_NAME` once in `.just.env` |
 

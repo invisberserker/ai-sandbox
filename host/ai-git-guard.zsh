@@ -29,10 +29,14 @@ git() {
     gdir="$(command git -c core.fsmonitor=false -c core.hooksPath=/dev/null rev-parse --git-common-dir 2>/dev/null || true)"
     if [[ -n "$gdir" ]]; then
         setopt localoptions nocasematch
-        local allow_re='^(core\.(repositoryformatversion|filemode|bare|logallrefupdates|ignorecase|precomposeunicode|symlinks|autocrlf|eol|safecrlf)|remote\..+\.(url|pushurl|fetch|push|tagopt|prune|mirror|gh-resolved)|branch\..+\.(remote|merge|pushremote|rebase|description|vscode-merge-base|github-pr-[a-z0-9-]+)|user\.(name|email)|init\.defaultbranch|pull\.(rebase|ff)|push\.(default|autosetupremote)|fetch\.prune|extensions\.(objectformat|worktreeconfig)|submodule\..+\.(url|active|branch))$'
+        # Block local user.name/user.email (so sandbox agent identity never
+        # leaks into Mac-side commits), pushurl/push/pushremote overrides, and
+        # any hook/command keys (core.sshCommand, core.fsmonitor, diff.*, etc.).
+        local allow_re='^(core\.(repositoryformatversion|filemode|bare|logallrefupdates|ignorecase|precomposeunicode|symlinks|autocrlf|eol|safecrlf)|remote\..+\.(url|fetch|tagopt|prune|mirror|gh-resolved)|branch\..+\.(remote|merge|rebase|description|vscode-merge-base|github-pr-[a-z0-9-]+)|init\.defaultbranch|pull\.(rebase|ff)|push\.(default|autosetupremote)|fetch\.prune|extensions\.(objectformat|worktreeconfig)|submodule\..+\.(url|active|branch))$'
 
         local cfg f k
         local -a bad=()
+        local -a bad_urls=()
         for cfg in "$gdir/config" "$gdir/config.worktree"; do
             [[ -f "$cfg" ]] || continue
             local keys
@@ -50,18 +54,40 @@ git() {
                 fi
                 bad+=("${cfg}:${k}")
             done <<< "$keys"
+
+            local entry ukey uval
+            while IFS= read -r entry; do
+                [[ -n "$entry" ]] || continue
+                ukey="${entry%% *}"
+                uval="${entry#* }"
+                if [[ "$ukey" =~ ^(remote|submodule)\..+\.url$ ]] && [[ "$uval" =~ ^https?://[^/@]+@ ]]; then
+                    bad_urls+=("${cfg}:${ukey}")
+                fi
+            done < <(command git config --file "$cfg" --no-includes --list 2>/dev/null | sed 's/=/ /' || true)
         done
 
         if (( ${#bad} > 0 )); then
-            print -u2 "ai-git-guard: blocked potentially unsafe local git config key(s):"
+            print -u2 "ai-git-guard: blocked potentially unsafe or agent-polluted local git config key(s):"
             local item file key
             for item in "${bad[@]}"; do
                 file="${item%%:*}"
                 key="${item#*:}"
                 print -u2 "  - $key (in $file)"
-                print -u2 "    remove with: command git config --file ${(q)file} --unset ${(q)key}"
+                print -u2 "    remove with: command git config --file ${(q)file} --unset-all ${(q)key}"
             done
             print -u2 "  (if a key is benign IDE metadata, you can also allow it via AI_GIT_GUARD_ALLOW in ~/.zshrc)"
+            return 1
+        fi
+
+        if (( ${#bad_urls} > 0 )); then
+            print -u2 "ai-git-guard: blocked remote URL with embedded HTTP(S) credentials:"
+            local item file key
+            for item in "${bad_urls[@]}"; do
+                file="${item%%:*}"
+                key="${item#*:}"
+                print -u2 "  - $key (in $file)"
+                print -u2 "    clean with: command git config --file ${(q)file} --get ${(q)key}"
+            done
             return 1
         fi
     fi

@@ -28,10 +28,10 @@ alias l='ls -CF'
 #   tmux new -A -s agent
 alias attach='tmux new -A -s agent'
 
-# Agent-managed git (opt-in per project; docs/SECURITY.md → "Git auth"):
-# when the project's .ai.env carries a dedicated SSH key, install it for
-# this shell. Idempotent and near-zero cost when unset; never breaks
-# login (a bad key value is reported by running agent-git-auth by hand).
-if [ -n "${GIT_SSH_KEY_B64:-}" ] && command -v agent-git-auth >/dev/null 2>&1; then
+# Agent git identity / optional SSH key (docs/SECURITY.md → "Git auth"):
+# apply container-only GIT_AGENT_NAME/GIT_AGENT_EMAIL and (if set)
+# GIT_SSH_KEY_B64 idempotently for interactive shells.
+if [ -n "${GIT_SSH_KEY_B64:-}${GIT_AGENT_NAME:-}${GIT_AGENT_EMAIL:-}" ] \
+   && command -v agent-git-auth >/dev/null 2>&1; then
   agent-git-auth --quiet || true
 fi

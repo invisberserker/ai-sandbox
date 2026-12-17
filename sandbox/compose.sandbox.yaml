@@ -149,6 +149,14 @@ services:
       - DISABLE_TELEMETRY=1
       - DSH_TELEMETRY_MODE=DISABLED
       # ---------------------------------------------------------------
+      # Git push guardrail (read-only .sandbox.env control plane)
+      # Default 0: agents commit locally inside /workspace; human verifies
+      # and pushes from macOS. Set SANDBOX_ALLOW_GIT_PUSH=1 in
+      # ~/.config/ai-sandbox-projects/<proj>/.sandbox.env only when opting
+      # a project into agent-managed git with a scoped key.
+      # ---------------------------------------------------------------
+      - SANDBOX_ALLOW_GIT_PUSH=${SANDBOX_ALLOW_GIT_PUSH:-0}
+      # ---------------------------------------------------------------
       # Build caches → named volume on the VM's NATIVE disk, not the
       # virtiofs-mounted /workspace: 10-50x faster for cargo/npm/go I/O,
       # and keeps target/ + node_modules out of your Mac's source tree and

@@ -21,6 +21,7 @@ protocol-blind gateway simplicity.
 | Caddy Web UI proxy & `-ch` suffix | Added `ai-webui.service` (`gateway/webui.Caddyfile` + `scripts/webui-sync.sh`) routing `http://<proj>-dsh.localhost:4080` and `http://<proj>-ch.localhost:4080` directly to container bridge IPs without publishing raw UI ports (`DSH_PORT`/`CHAMBER_PORT`), renamed `-chamber` to `-ch` (keeping image `ai-chamber`), and preserved `just expose` and `.sandbox.env` dev port windows | [COMMANDS.md](COMMANDS.md), [ARCHITECTURE.md](ARCHITECTURE.md) |
 | Ephemeral host sharing | Added `box share <proj> <file>` / `box share <proj> -r <dir>` and `box unshare <proj> [item]` / `box unshare --all` staging regular non-symlink files read-only at `/mnt/shared-ro` via `/mnt/sandbox-cfg`, plus `shared` display in `box ls` | [COMMANDS.md](COMMANDS.md), [SECURITY.md](SECURITY.md) |
 | Gateway audit log CLI | Added `box audit [proj] [-f] [-n N] [--denied] [--summary] [--raw]` with `kubectl logs -f`-style streaming and filtering over `/var/log/ai-gateway/access.log` | [COMMANDS.md](COMMANDS.md), [RUNBOOK.md](RUNBOOK.md) |
+| Sandbox git-push & identity guardrails | Added default-deny `git push` inside sandboxes (`SANDBOX_ALLOW_GIT_PUSH=0` via `/usr/local/bin/git` + `/etc/gitconfig` `pushInsteadOf`), fixed `agent-git-auth` to write `GIT_AGENT_NAME`/`GIT_AGENT_EMAIL` to container-only `~/.gitconfig` at boot, and tightened `host/ai-git-guard.zsh` against repo-local `user.*`, `pushurl`, and embedded HTTP(S) credentials | [SECURITY.md](SECURITY.md), [HOST-SETUP.md](HOST-SETUP.md) |
 
 ---
 
@@ -50,14 +51,17 @@ protocol-blind gateway simplicity.
 
 ### 2. In-container destructive-operation policy (`nono` / command guards)
 
-- **Goal:** Block high-blast-radius destructive tool invocations (such as
-  unbounded `rm -rf` outside safe scratch paths or destructive git/system
-  commands) inside untrusted repos, even though the agent runs as UID 0
-  inside the user namespace. Sandboxes are ephemeral and baked agent
-  configs (`/root/.config/opencode/opencode.json`,
+- **Goal:** Block remaining high-blast-radius destructive tool invocations
+  (such as unbounded `rm -rf` outside safe scratch paths) inside untrusted
+  repos, even though the agent runs as UID 0 inside the user namespace.
+  Sandboxes are ephemeral and baked agent configs
+  (`/root/.config/opencode/opencode.json`,
   `/root/.dsh/profiles/web/cordis.patch.yml`, `/root/.pi/agent/*`) do not
   hold real secrets, so the focus is preventing accidental or injected
-  destructive actions rather than locking down baked config files.
+  destructive actions rather than locking down baked config files. (Remote
+  `git push` lockdown and container-only git identity already shipped in
+  Phase 2 above; note that hard cryptographic push prevention comes from
+  keeping write SSH keys out of sandboxes or using read-only deploy keys.)
 - **Proposed design:** Wrap agent invocations with per-command policies or
   `nono`/Landlock path guards that allow normal workspace edits and build
   tooling while blocking catastrophic destructive operations.

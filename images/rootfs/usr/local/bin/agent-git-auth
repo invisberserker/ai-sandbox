@@ -1,43 +1,52 @@
 #!/usr/bin/env bash
 # =============================================================================
-# agent-git-auth — install the project's dedicated git SSH key (opt-in)
+# agent-git-auth — apply container-only git identity & optional deploy SSH key
 # =============================================================================
-# For projects that offload git entirely to the agent (docs/SECURITY.md →
-# "Git auth"): the project's .ai.env carries the key material —
+# Driven by ~/.config/ai-sandbox-projects/<project>/.ai.env:
 #
-#     GIT_SSH_KEY_B64=<single-line base64 of the private key>
-#     GIT_SSH_HOST=github.com        (optional; any forge's ssh host)
-#     GIT_AGENT_NAME=…  GIT_AGENT_EMAIL=…   (optional commit identity)
+#   GIT_AGENT_NAME=...   GIT_AGENT_EMAIL=...   (optional container-only identity)
+#   GIT_SSH_KEY_B64=<single-line base64 of private key>  (optional SSH key)
+#   GIT_SSH_HOST=github.com                             (optional forge host)
 #
-# Called automatically from /etc/profile.d/ai-sandbox.sh whenever
-# GIT_SSH_KEY_B64 is set (idempotent, near-zero cost); headless scripts
-# call it explicitly once. It materializes:
-#   ~/.ssh/agent_ed25519          the private key (0600, re-derived per
-#                                 container — never on a volume, gone
-#                                 after `just clean`)
-#   ~/.ssh/config                 Host block pinning the identity
-#                                 (IdentitiesOnly; accept-new host keys
-#                                 = trust-on-first-use, the pragmatic
-#                                 choice for an ephemeral sandbox)
-#   ~/.gitconfig                  identity, only if GIT_AGENT_* set
+# Called once at container boot by docker-entrypoint.sh and on login shells
+# by /etc/profile.d/ai-sandbox.sh (idempotent, near-zero cost).
 #
-# The remote must be SSH form: git@<host>:<owner>/<repo>.git — switch
-# with `git remote set-url origin …` if the repo was cloned over https.
+# - GIT_AGENT_NAME / GIT_AGENT_EMAIL write to container-local ~/.gitconfig
+#   even when GIT_SSH_KEY_B64 is unset, so agents never need to touch
+#   /workspace/.git/config (which is shared with macOS).
+# - GIT_SSH_KEY_B64 materializes ~/.ssh/agent_ed25519 (0600, container-only,
+#   never on a volume) and pins it in ~/.ssh/config. Use a read-only Deploy
+#   Key for private `git fetch`/`pull` while keeping SANDBOX_ALLOW_GIT_PUSH=0.
 #
-# Exits 0 quietly when no key is configured: this script must never
-# break a login shell.
+# Exits 0 quietly when nothing is configured: must never break a login shell.
 # =============================================================================
 set -euo pipefail
+
+REAL_GIT="/usr/bin/git"
 
 ARG_QUIET=false
 [ "${1:-}" = "--quiet" ] && ARG_QUIET=true
 
 KEY_B64="${GIT_SSH_KEY_B64:-}"
+AGENT_NAME="${GIT_AGENT_NAME:-}"
+AGENT_EMAIL="${GIT_AGENT_EMAIL:-}"
+
+if [ -z "$KEY_B64" ] && [ -z "$AGENT_NAME" ] && [ -z "$AGENT_EMAIL" ]; then
+  if [ "$ARG_QUIET" = false ]; then
+    echo "[agent-git-auth] GIT_SSH_KEY_B64 / GIT_AGENT_* not set — nothing to install (see sandbox/ai.env.example)" >&2
+  fi
+  exit 0
+fi
+
+# Commit identity (container-local ~/.gitconfig — never /workspace/.git/config).
+if [ -n "$AGENT_NAME" ]; then
+  "$REAL_GIT" config --global user.name "$AGENT_NAME"
+fi
+if [ -n "$AGENT_EMAIL" ]; then
+  "$REAL_GIT" config --global user.email "$AGENT_EMAIL"
+fi
 
 if [ -z "$KEY_B64" ]; then
-  if [ "$ARG_QUIET" = false ]; then
-    echo "[agent-git-auth] GIT_SSH_KEY_B64 not set — nothing to install (see sandbox/ai.env.example)" >&2
-  fi
   exit 0
 fi
 
@@ -81,13 +90,4 @@ Host $HOST
 EOF
   chmod 0600 "$CFG"
   echo "[agent-git-auth] pinned $HOST to the agent key in $CFG" >&2
-fi
-
-# Commit identity (optional; otherwise let the project's AGENTS.md
-# instruct the agent to configure git itself).
-if [ -n "${GIT_AGENT_NAME:-}" ]; then
-  git config --global user.name "$GIT_AGENT_NAME"
-fi
-if [ -n "${GIT_AGENT_EMAIL:-}" ]; then
-  git config --global user.email "$GIT_AGENT_EMAIL"
 fi

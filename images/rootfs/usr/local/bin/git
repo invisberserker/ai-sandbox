@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# =============================================================================
+# git — sandbox wrapper around /usr/bin/git blocking remote pushes by default
+# =============================================================================
+# Enforces the default posture ("agents commit locally; human verifies and
+# pushes from macOS"). Opt in per project by setting SANDBOX_ALLOW_GIT_PUSH=1
+# in ~/.config/ai-sandbox-projects/<project>/.sandbox.env.
+#
+# Combined with /etc/gitconfig `url."sandbox-push-disabled://".pushInsteadOf`
+# (which catches git aliases and direct /usr/bin/git invocations) and keeping
+# write SSH keys out of sandboxes unless opted in.
+# =============================================================================
+set -euo pipefail
+
+REAL_GIT="/usr/bin/git"
+
+if [ "${SANDBOX_ALLOW_GIT_PUSH:-0}" = "1" ]; then
+    exec "$REAL_GIT" "$@"
+fi
+
+# Scan global git options to identify the subcommand.
+subcmd=""
+skip_next=0
+for arg in "$@"; do
+    if [ "$skip_next" = 1 ]; then
+        skip_next=0
+        continue
+    fi
+    case "$arg" in
+        --)
+            break
+            ;;
+        -C|-c|--git-dir|--work-tree|--namespace|--super-prefix|--config-env|--exec-path)
+            skip_next=1
+            ;;
+        -h|--help|-v|--version|--html-path|--man-path|--info-path|--list-cmds=*)
+            # Meta-queries like `git --help push` or `git --version` are safe.
+            break
+            ;;
+        -*)
+            # Boolean flag or `--opt=val` / `-Cval` / `-cval` attached form.
+            ;;
+        *)
+            subcmd="$arg"
+            break
+            ;;
+    esac
+done
+
+case "$subcmd" in
+    push|send-pack)
+        cat >&2 <<'EOF'
+[ai-sandbox] git push is disabled inside sandboxes (commit locally; human pushes from macOS).
+[ai-sandbox] To opt this project into agent pushes, set SANDBOX_ALLOW_GIT_PUSH=1 in
+[ai-sandbox] ~/.config/ai-sandbox-projects/<project>/.sandbox.env (and configure a scoped key).
+EOF
+        exit 126
+        ;;
+esac
+
+exec "$REAL_GIT" "$@"

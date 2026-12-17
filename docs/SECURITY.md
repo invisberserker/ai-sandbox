@@ -195,51 +195,87 @@ token sidecar) are written up in [OPENAI-PLUS.md](OPENAI-PLUS.md).
 
 ## Git auth
 
-Default posture: **sandboxes commit, you push from the Mac.** Because
-`/workspace/.git` is writable inside sandboxes, install the Mac-side
-`git` guard and `[includeIf]` config from [HOST-SETUP.md](HOST-SETUP.md)
-so a compromised agent cannot execute hooks or `.git/config` commands on
-your Mac when you inspect or push a repo. For projects you offload
-completely — a written AGENTS.md/SPEC.md constrains the agent, and you
-accept pushes without per-diff review — opt into **agent-managed git**
-with a dedicated key that exists only for the sandbox:
+Default posture: **sandboxes commit locally; you verify and push from the
+Mac.** Two layers enforce this:
 
-1. Generate a dedicated key on the Mac:
-   `ssh-keygen -t ed25519 -f ~/.ssh/agent_ed25519 -C "ai-sandbox: <p>"`,
-   then register the public half at the forge as either:
-   - a **per-repo deploy key with write access** (recommended — scope:
-     exactly one repo), or
-   - an **account SSH key** (scope: every repo you can push — bigger
-     blast radius; accept that consciously).
-2. Put the private half, as single-line base64
-   (`base64 < ~/.ssh/agent_ed25519 | tr -d '\n'`), in that project's
-   `.ai.env` as `GIT_SSH_KEY_B64` — optionally with
-   `GIT_AGENT_NAME`/`GIT_AGENT_EMAIL` for the commit identity. The
-   full recipe and template live in `sandbox/ai.env.example`.
-3. Nothing else: every shell in that sandbox installs the key via the
-   baked `agent-git-auth` (idempotent; headless scripts call it
-   explicitly). `~/.ssh` is not a volume, so the key never persists —
-   each fresh container re-derives it from the env var, `just clean`
-   forgets it. The ssh config pins `IdentitiesOnly` for the forge host
-   and `accept-new` host keys (trust-on-first-use — pragmatic for an
-   ephemeral sandbox). The remote must be SSH form:
-   `git@github.com:<owner>/<repo>.git`.
+1. **Cryptographic boundary (hard wall):** Mac `~/.ssh`, `SSH_AUTH_SOCK`,
+   and Keychain are never mounted into the VM or sandbox. Without a
+   write-enabled key in `.ai.env` (or an embedded HTTPS PAT in
+   `.git/config`), any remote push is rejected server-side by the forge.
+   If an agent needs `git fetch`/`pull` on a private repo without push
+   rights, register a **read-only Deploy key** on GitHub and put it in
+   `GIT_SSH_KEY_B64` while keeping `SANDBOX_ALLOW_GIT_PUSH=0` — GitHub
+   enforces no-push server-side even against UID 0 inside the container.
+2. **In-container `git push` guardrail (default-deny):** Images bake a
+   `/usr/local/bin/git` wrapper plus `/etc/gitconfig`
+   `url."sandbox-push-disabled://".pushInsteadOf` rewrites (`https://`,
+   `http://`, `ssh://`, `git@`, `git://`) so `git push`, aliases, and
+   direct `/usr/bin/git push` calls fail loudly unless
+   `SANDBOX_ALLOW_GIT_PUSH=1` is set in the project's read-only
+   `~/.config/ai-sandbox-projects/<p>/.sandbox.env`.
 
-Before letting the agent loose, a 30-second pre-flight in the project
-shell:
+**Container-only commit identity (no `.git/config` pollution):** Set
+`GIT_AGENT_NAME` and `GIT_AGENT_EMAIL` in `.ai.env` (works standalone,
+even without `GIT_SSH_KEY_B64`). `docker-entrypoint.sh` and login shells
+apply them via `agent-git-auth` to container-local `/root/.gitconfig`
+only — never `/workspace/.git/config`, so Mac-side commits keep your real
+author identity.
 
-```bash
-git remote -v                        # SSH form? if not:
-git remote set-url origin git@github.com:<owner>/<repo>.git
-git config --get user.name           # set? (auto when GIT_AGENT_* above)
-git ls-remote origin                 # proves key + remote + repo access
-```
+**Mac-side `.git` guard:** Because `/workspace/.git` is writable inside
+sandboxes, install the Mac-side `git` guard and `[includeIf]` config from
+[HOST-SETUP.md](HOST-SETUP.md). It blocks tampered hooks/command keys,
+repo-local `user.name`/`user.email`, `remote.*.pushurl`/`push`,
+`branch.*.pushremote`, and remote URLs containing embedded HTTP(S)
+credentials when you run `git` on the Mac.
 
-Two caveats. `.ai.env` is read at container start — if you added the
-key line after `just up`, restart the sandbox (`just clean` + `just
-up`; shell-mode containers pick it up on the next `just shell`). And
+### YOLO / agent-managed git (push & merge from sandbox)
+
+For throwaway or autonomous ("YOLO") projects where you want the agent
+to push branches, open PRs, or merge on the remote without manual
+Mac-side review, you must enable **both** the guardrail unlock and a
+scoped SSH key:
+
+1. **Create & register a write-enabled SSH key:**
+   - Generate a dedicated key on your Mac:
+     ```bash
+     ssh-keygen -t ed25519 -f ~/.ssh/agent_ed25519 -C "ai-sandbox: <proj>"
+     ```
+   - Register the `.pub` key on GitHub under **`<repo> → Settings →
+     Deploy keys → Add deploy key`** with **Allow write access** checked
+     (scopes push rights to that single repo — unlike **Account SSH
+     keys** under `github.com/settings/keys`, which grant read/write
+     across every repo on your account).
+2. **Unlock `git push` in `~/.config/ai-sandbox-projects/<proj>/.sandbox.env`:**
+   ```bash
+   SANDBOX_ALLOW_GIT_PUSH=1
+   ```
+   (`docker-entrypoint.sh` strips `/etc/gitconfig`'s `pushInsteadOf`
+   block at boot and `/usr/local/bin/git` passes straight through.)
+3. **Add the key & container identity in `~/.config/ai-sandbox-projects/<proj>/.ai.env`:**
+   ```bash
+   GIT_SSH_KEY_B64=<output of: base64 < ~/.ssh/agent_ed25519 | tr -d '\n'>
+   GIT_AGENT_NAME=agent
+   GIT_AGENT_EMAIL=agent@example.com
+   ```
+4. **Restart the sandbox and use an SSH remote:**
+   ```bash
+   box clean <proj> && box up <proj>
+   ```
+   Inside the sandbox, verify:
+   ```bash
+   git remote -v                        # must be git@github.com:<owner>/<repo>.git
+   git ls-remote origin                 # proves key + remote + repo access
+   ```
+
+*(Middle ground: if a private repo only needs in-sandbox `git fetch`/`pull`
+with zero push risk, register the Deploy key with **Allow write access**
+unchecked and keep `SANDBOX_ALLOW_GIT_PUSH=0`.)*
+
+Two caveats. `.sandbox.env` and `.ai.env` are read at container start —
+always restart an `up` sandbox (`box clean <proj> && box up <proj>`)
+after editing them (`box shell` picks them up on the next run). And
 GitHub-side branch protection rejects direct pushes to protected
-branches — allow them for this flow, or have the agent work on
+branches — allow them for this flow, or have the agent work on feature
 branches.
 
 What a prompt-injected agent gains: push access to whatever the key

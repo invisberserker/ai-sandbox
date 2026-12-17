@@ -284,9 +284,67 @@ check_tool "shared: tsc (typescript)"        ai-opencode:latest  tsc   --version
 check_tool "shared: rustc"                   ai-opencode:latest  rustc --version
 check_tool "shared: go"                      ai-opencode:latest  go    version
 check_tool "shared: uv"                      ai-opencode:latest  uv    --version
-# agent-git-auth with no GIT_SSH_KEY_B64 exits 0 ("nothing to install") —
+# agent-git-auth with no GIT_SSH_KEY_B64 / GIT_AGENT_* exits 0 ("nothing to install") —
 # asserting both presence and the safe no-op behavior.
 check_tool "shared: agent-git-auth (no-op unless opted in)" ai-whiteboard:latest agent-git-auth
+
+if image_exists ai-whiteboard:latest; then
+  # Default git-push lockdown: wrapper blocks push / -C push with exit 126,
+  # and direct /usr/bin/git rewrites remote URLs via /etc/gitconfig pushInsteadOf.
+  if docker run --rm --entrypoint bash ai-whiteboard:latest -c '
+       set -e
+       rc=0
+       out="$(git push 2>&1)" || rc=$?
+       [ "$rc" -eq 126 ] && printf "%s" "$out" | grep -q "\[ai-sandbox\]"
+       rc2=0
+       git -C /tmp push >/dev/null 2>&1 || rc2=$?
+       [ "$rc2" -eq 126 ]
+       pios="$(/usr/bin/git config --system --get-all url.sandbox-push-disabled://.pushInsteadOf)"
+       for pat in "https://" "http://" "ssh://" "git@" "git://"; do
+         printf "%s\n" "$pios" | grep -qxF "$pat"
+       done
+       mkdir -p /tmp/r && cd /tmp/r && /usr/bin/git init -q
+       /usr/bin/git -c user.name=test -c user.email=test@example.com commit --allow-empty -qm init
+       rc3=0
+       out3="$(/usr/bin/git push https://example.invalid/repo.git HEAD:main 2>&1)" || rc3=$?
+       [ "$rc3" -ne 0 ] && printf "%s" "$out3" | grep -q "sandbox-push-disabled"
+     ' >/dev/null 2>&1; then
+    ok "shared: git push blocked by default (wrapper + /etc/gitconfig pushInsteadOf)"
+  else
+    bad "shared: git push default-deny guardrail"
+  fi
+
+  # Container-only GIT_AGENT_NAME / GIT_AGENT_EMAIL apply without GIT_SSH_KEY_B64.
+  if docker run --rm --entrypoint bash \
+       -e GIT_AGENT_NAME="Test Bot" -e GIT_AGENT_EMAIL="bot@example.com" \
+       ai-whiteboard:latest -c '
+       set -e
+       agent-git-auth --quiet
+       [ "$(/usr/bin/git config --global user.name)" = "Test Bot" ]
+       [ "$(/usr/bin/git config --global user.email)" = "bot@example.com" ]
+     ' >/dev/null 2>&1; then
+    ok "shared: agent-git-auth sets container-local GIT_AGENT_* without SSH key"
+  else
+    bad "shared: agent-git-auth GIT_AGENT_* without SSH key"
+  fi
+
+  # SANDBOX_ALLOW_GIT_PUSH=1 strips the system pushInsteadOf block at boot.
+  if docker run --rm --entrypoint /usr/local/bin/docker-entrypoint.sh \
+       -e SANDBOX_NO_DOCKERD=1 -e SANDBOX_ALLOW_GIT_PUSH=1 \
+       ai-whiteboard:latest bash -c '
+       set -e
+       ! /usr/bin/git config --system --get-all url.sandbox-push-disabled://.pushInsteadOf >/dev/null 2>&1
+       /usr/bin/git init --bare -q /tmp/bare.git
+       mkdir -p /tmp/work && cd /tmp/work
+       git init -q && git config user.name test && git config user.email test@example.com
+       git commit --allow-empty -qm init
+       git push /tmp/bare.git HEAD:main >/dev/null 2>&1
+     ' >/dev/null 2>&1; then
+    ok "shared: SANDBOX_ALLOW_GIT_PUSH=1 unlocks git push at entrypoint"
+  else
+    bad "shared: SANDBOX_ALLOW_GIT_PUSH=1 unlock"
+  fi
+fi
 
 echo "== sandbox semantics (one full sysbox boot — takes a few seconds) =="
 if image_exists ai-opencode:latest; then

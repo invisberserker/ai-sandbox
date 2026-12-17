@@ -113,19 +113,6 @@ RUN update-alternatives --set iptables /usr/sbin/iptables-legacy \
 # check trips. Scoping to '*' is acceptable INSIDE an ephemeral sandbox.
 RUN git config --system --add safe.directory '*'
 
-# Shell niceties for humans riding along with agents (works for both login
-# shells and `docker exec ... bash` interactive shells via the .bashrc hook).
-COPY rootfs/etc/profile.d/ai-sandbox.sh /etc/profile.d/ai-sandbox.sh
-RUN printf '\n# ai-sandbox: shared profile (PATH niceties, aliases)\n[ -f /etc/profile.d/ai-sandbox.sh ] && . /etc/profile.d/ai-sandbox.sh\n' >> /root/.bashrc
-
-COPY --chmod=0755 docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
-
-# Agent-managed git helper (opt-in per project via .ai.env — see
-# docs/SECURITY.md → "Git auth"): materializes the project's dedicated
-# SSH key into ~/.ssh + pins it for the forge host. No-op without
-# GIT_SSH_KEY_B64; called from the profile hook, never the entrypoint.
-COPY --chmod=0755 rootfs/usr/local/bin/agent-git-auth /usr/local/bin/agent-git-auth
-
 # Present even when the image runs WITHOUT the compose volume mounts (e.g.
 # `docker run` smoke tests) so WORKDIR and cache dirs always exist.
 RUN mkdir -p /workspace /var/cache/build-targets
@@ -271,6 +258,25 @@ RUN set -eux; \
     install -m 0755 /tmp/cargo-binstall /usr/local/cargo/bin/; \
     rm -f /tmp/cargo-binstall; \
     cargo binstall -V
+
+# --- runtime scripts & git push guardrail (placed at end of toolchains) ------
+# Keeping lightweight runtime scripts here instead of in `base` ensures edits
+# don't invalidate node-core/Rust/Go/Python build caches on future rebuilds.
+COPY rootfs/etc/profile.d/ai-sandbox.sh /etc/profile.d/ai-sandbox.sh
+RUN printf '\n# ai-sandbox: shared profile (PATH niceties, aliases)\n[ -f /etc/profile.d/ai-sandbox.sh ] && . /etc/profile.d/ai-sandbox.sh\n' >> /root/.bashrc
+
+COPY --chmod=0755 docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+COPY --chmod=0755 rootfs/usr/local/bin/agent-git-auth /usr/local/bin/agent-git-auth
+COPY --chmod=0755 rootfs/usr/local/bin/git /usr/local/bin/git
+
+# Belt-and-suspenders push guardrail: rewrite remote push URLs in /etc/gitconfig
+# so aliases or direct /usr/bin/git invocations fail unless SANDBOX_ALLOW_GIT_PUSH=1
+# strips this section at boot. clone/fetch/pull/ls-remote remain untouched.
+RUN /usr/bin/git config --system --add url."sandbox-push-disabled://".pushInsteadOf "https://" \
+ && /usr/bin/git config --system --add url."sandbox-push-disabled://".pushInsteadOf "http://" \
+ && /usr/bin/git config --system --add url."sandbox-push-disabled://".pushInsteadOf "ssh://" \
+ && /usr/bin/git config --system --add url."sandbox-push-disabled://".pushInsteadOf "git@" \
+ && /usr/bin/git config --system --add url."sandbox-push-disabled://".pushInsteadOf "git://"
 
 # --- STAGE: opencode flavor --------------------------------------------------------
 # Thin tail: OpenCode TUI + gateway-wired OpenCode Go provider config.

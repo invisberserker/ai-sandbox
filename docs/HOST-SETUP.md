@@ -51,10 +51,12 @@ rm -f ~/.zcompdump* && exec zsh
 
 ## 3. Mac-side `git` guard (protects against `.git/hooks` & `.git/config` tampering)
 
-Sandboxes write to `/workspace/.git`, so a compromised agent could drop
-`.git/hooks/*` or set `core.sshCommand`, `core.fsmonitor`, `diff.external`,
-`filter.*`, or `alias.*` in `.git/config` that execute when you run `git`
-on your Mac. Copy `host/ai-git-guard.zsh` outside `~/ai-projects`:
+Sandboxes write to `/workspace/.git`, so a compromised or misconfigured
+agent could drop `.git/hooks/*`, set `core.sshCommand`/`core.fsmonitor`/
+`diff.external`/`filter.*`/`alias.*`, override repo-local
+`user.name`/`user.email`, tamper with `remote.*.pushurl`, or leave
+embedded HTTP(S) credentials in `remote.*.url`. Copy
+`host/ai-git-guard.zsh` outside `~/ai-projects`:
 
 ```bash
 mkdir -p ~/.config/zsh

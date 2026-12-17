@@ -54,6 +54,20 @@ mkdir -p "${CARGO_TARGET_DIR:-/var/cache/build-targets/cargo}" \
          "${npm_config_cache:-/var/cache/build-targets/npm}" \
          "${UV_CACHE_DIR:-/var/cache/build-targets/uv}"
 
+# --- 2b. Git push guardrail & container-only agent identity -------------------
+# By default, /etc/gitconfig rewrites remote push URLs to sandbox-push-disabled://
+# (complementing the /usr/local/bin/git wrapper). Strip that block only when
+# SANDBOX_ALLOW_GIT_PUSH=1 is opted in via .sandbox.env. Also apply
+# GIT_AGENT_NAME/EMAIL (and GIT_SSH_KEY_B64 if set) at boot so non-interactive
+# web UIs (-dsh/-ch) and agent subprocesses inherit them without touching
+# /workspace/.git/config.
+if [ "${SANDBOX_ALLOW_GIT_PUSH:-0}" = "1" ]; then
+  /usr/bin/git config --system --remove-section 'url.sandbox-push-disabled://' 2>/dev/null || true
+fi
+if [ -x /usr/local/bin/agent-git-auth ]; then
+  /usr/local/bin/agent-git-auth --quiet || true
+fi
+
 # --- 3. Inner dockerd flags (skipped entirely under SANDBOX_NO_DOCKERD) -------
 # DNS: outer compose gives this sandbox resolv.conf 127.0.0.11 (docker's
 # embedded DNS). The inner daemon REFUSES 127.x upstreams and would silently
