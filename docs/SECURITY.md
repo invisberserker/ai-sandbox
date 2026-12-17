@@ -335,7 +335,7 @@ work than it protects. Ask before giving an agent the keys to exfiltrate
 - **`.git` tampering inside `/workspace`**: mitigated on macOS by the
   `host/ai-git-guard.zsh` wrapper and `[includeIf]` config in
   [HOST-SETUP.md](HOST-SETUP.md).
-- **Never sandbox the live `ai-sandbox` control repo**: `box new`/`up`/`shell` refuse if the target directory resolves to the live control repo (`Justfile` and `scripts/`, which run directly on your Mac). Relocate the live checkout outside `~/ai-projects` (e.g. `~/dev/ai-sandbox`, mounted read-only into the VM at `/mnt/ai-sandbox-repo`), and iterate on `ai-sandbox` safely in a separate clone under `~/ai-projects/ai-sandbox-dev` before reviewing and merging on macOS.
+- **Never sandbox the live `ai-sandbox` control repo**: `box new`/`up`/`shell` refuse if the target directory resolves to the live control repo (`Justfile` and `scripts/`, which run directly on your Mac). Relocate the live checkout outside `~/ai-projects` (e.g. `~/oss/ai-sandbox`, mounted read-only into the VM at `/mnt/ai-sandbox-repo`), and iterate on `ai-sandbox` safely in a separate clone under `~/ai-projects/ai-sandbox-dev` before reviewing and merging on macOS.
 - **virtiofs is writable both ways**: a sandbox trashing `/workspace`
   trashes the Mac copy. Mitigate with git and APFS copy-on-write
   snapshots (`box snapshot` / `box rollback`), not with walls.

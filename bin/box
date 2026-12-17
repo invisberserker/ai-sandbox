@@ -9,8 +9,8 @@
 set -euo pipefail
 
 if [ -z "${AI_SANDBOX_DIR:-}" ]; then
-    if [ -f "$HOME/dev/ai-sandbox/Justfile" ]; then
-        AI_SANDBOX_DIR="$HOME/dev/ai-sandbox"
+    if [ -f "$HOME/oss/ai-sandbox/Justfile" ]; then
+        AI_SANDBOX_DIR="$HOME/oss/ai-sandbox"
     else
         AI_SANDBOX_DIR="$HOME/ai-projects/ai-sandbox"
     fi

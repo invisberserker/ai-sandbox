@@ -7,13 +7,13 @@ symlinking or sourcing directly from a writable project tree.
 ## 1. `box` CLI shim (run commands from any directory)
 
 Install `bin/box` to `~/.dev/box` (`~/.dev` is already on your `PATH`; it
-automatically prefers `~/dev/ai-sandbox` when present and falls back to
+automatically prefers `~/oss/ai-sandbox` when present and falls back to
 `~/ai-projects/ai-sandbox`, or set `AI_SANDBOX_DIR` if the repo lives
 elsewhere):
 
 ```bash
 mkdir -p ~/.dev
-install -m 0755 ~/dev/ai-sandbox/bin/box ~/.dev/box
+install -m 0755 ~/oss/ai-sandbox/bin/box ~/.dev/box
 ```
 
 Now `box ls`, `box new my-app`, `box up my-app-dsh`, `box attach my-app`,
@@ -24,7 +24,7 @@ directory (and infer `<project>` automatically when run inside
 > [!CAUTION]
 > **Never sandbox the live `ai-sandbox` control repo** (`box new`/`up`/`shell`
 > refuse if the target resolves to it). Keep the live repo outside
-> `~/ai-projects` (e.g. `~/dev/ai-sandbox`, mounted read-only into the VM
+> `~/ai-projects` (e.g. `~/oss/ai-sandbox`, mounted read-only into the VM
 > at `/mnt/ai-sandbox-repo`), and iterate on `ai-sandbox` safely in a
 > separate clone at `~/ai-projects/ai-sandbox-dev`.
 
@@ -33,15 +33,15 @@ directory (and infer `<project>` automatically when run inside
 If your checkout currently lives at `~/ai-projects/ai-sandbox`:
 
 ```bash
-mkdir -p ~/dev
-mv ~/ai-projects/ai-sandbox ~/dev/ai-sandbox
-# Refresh ~/.dev/box (now auto-detects ~/dev/ai-sandbox) and update VM mounts:
-install -m 0755 ~/dev/ai-sandbox/bin/box ~/.dev/box
-box vm-up              # prompts y/N to mount ~/dev/ai-sandbox at /mnt/ai-sandbox-repo:ro
+mkdir -p ~/oss
+mv ~/ai-projects/ai-sandbox ~/oss/ai-sandbox
+# Refresh ~/.dev/box (now auto-detects ~/oss/ai-sandbox) and update VM mounts:
+install -m 0755 ~/oss/ai-sandbox/bin/box ~/.dev/box
+box vm-up              # prompts y/N to mount ~/oss/ai-sandbox at /mnt/ai-sandbox-repo:ro
 box status --sync      # sync completions + host git guard copies
 
 # Optional: clone a separate working tree if you use sandboxed agents on ai-sandbox itself:
-git clone ~/dev/ai-sandbox ~/ai-projects/ai-sandbox-dev
+git clone ~/oss/ai-sandbox ~/ai-projects/ai-sandbox-dev
 box new ai-sandbox-dev
 ```
 
@@ -51,7 +51,7 @@ Copy the completion file outside `~/ai-projects`:
 
 ```bash
 mkdir -p ~/.zfunc
-cp ~/dev/ai-sandbox/completions/_box ~/.zfunc/_box
+cp ~/oss/ai-sandbox/completions/_box ~/.zfunc/_box
 ```
 
 Add to `~/.zshrc` **before** `compinit` (and include `autoload -Uz
@@ -79,7 +79,7 @@ embedded HTTP(S) credentials in `remote.*.url`. Copy
 
 ```bash
 mkdir -p ~/.config/zsh
-cp ~/dev/ai-sandbox/host/ai-git-guard.zsh ~/.config/zsh/ai-git-guard.zsh
+cp ~/oss/ai-sandbox/host/ai-git-guard.zsh ~/.config/zsh/ai-git-guard.zsh
 ```
 
 Append to `~/.zshrc`:
@@ -106,7 +106,7 @@ belt-and-suspenders guard, copy `host/ai-sandbox.gitconfig`:
 
 ```bash
 mkdir -p ~/.config/git
-cp ~/dev/ai-sandbox/host/ai-sandbox.gitconfig ~/.config/git/ai-sandbox.gitconfig
+cp ~/oss/ai-sandbox/host/ai-sandbox.gitconfig ~/.config/git/ai-sandbox.gitconfig
 ```
 
 Append at the **END** of `~/.gitconfig` (so it overrides earlier global

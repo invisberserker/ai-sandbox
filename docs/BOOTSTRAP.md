@@ -2,7 +2,7 @@
 
 From bare Mac to first sandbox session. Commands run **on the Mac** unless
 noted (`box` after installing the shim in [HOST-SETUP.md](HOST-SETUP.md),
-or `just` from `~/dev/ai-sandbox` before then). Agents — including `-dsh`
+or `just` from `~/oss/ai-sandbox` before then). Agents — including `-dsh`
 and `-ch` web UIs — run inside sandboxes in the VM.
 
 ## 0. Prerequisites
@@ -24,13 +24,13 @@ and `-ch` web UIs — run inside sandboxes in the VM.
 ## 1. Place the repo
 
 Keep the live `ai-sandbox` control repo outside `~/ai-projects` (recommended:
-`~/dev/ai-sandbox`, mounted read-only into the VM at `/mnt/ai-sandbox-repo`;
+`~/oss/ai-sandbox`, mounted read-only into the VM at `/mnt/ai-sandbox-repo`;
 `~/ai-projects/ai-sandbox` also still works if you don't relocate it):
 
 ```bash
-mkdir -p ~/dev
-cp -R /path/to/ai-sandbox ~/dev/ai-sandbox
-cd ~/dev/ai-sandbox
+mkdir -p ~/oss
+cp -R /path/to/ai-sandbox ~/oss/ai-sandbox
+cd ~/oss/ai-sandbox
 ```
 
 ## 2. Create the VM
@@ -63,7 +63,7 @@ box verify             # VM, images, gateway, sysbox & five-flavor smoke tests
 
 ```bash
 mkdir -p ~/.ai-secrets && chmod 700 ~/.ai-secrets
-cp ~/dev/ai-sandbox/secrets/ai-gateway.env.example \
+cp ~/oss/ai-sandbox/secrets/ai-gateway.env.example \
    ~/.ai-secrets/ai-gateway.env
 chmod 600 ~/.ai-secrets/ai-gateway.env
 $EDITOR ~/.ai-secrets/ai-gateway.env   # OpenCode Go + DeepSeek keys

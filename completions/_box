@@ -76,8 +76,8 @@ _box_shared_items() {
 _box() {
     local repo="${AI_SANDBOX_DIR:-}"
     if [[ -z "$repo" ]]; then
-        if [[ -f "$HOME/dev/ai-sandbox/Justfile" ]]; then
-            repo="$HOME/dev/ai-sandbox"
+        if [[ -f "$HOME/oss/ai-sandbox/Justfile" ]]; then
+            repo="$HOME/oss/ai-sandbox"
         else
             repo="$HOME/ai-projects/ai-sandbox"
         fi

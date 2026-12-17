@@ -6,7 +6,7 @@ agents run wild without touching anything that matters.
 
 ```
 ┌─ macOS (Apple Silicon) ─────────────────────────────────────────────────────┐
-│  ~/ai-projects/<proj>   ~/.config/ai-sandbox-projects   ~/dev/ai-sandbox    │
+│  ~/ai-projects/<proj>   ~/.config/ai-sandbox-projects   ~/oss/ai-sandbox    │
 │      │ source of truth       │ .sandbox.env/.ai.env/shared   │ control repo │
 │      │ virtiofs (rw)         │ virtiofs (ro)                 │ virtiofs (ro)│
 │  ┌───▼───────────────────────▼───────────────────────────────▼──────────┐   │
@@ -76,12 +76,12 @@ containers, volumes, and networks, governed by one flavor-agnostic
 
 Install the `box` shim (`~/.dev/box`), zsh completion, and Mac-side `.git`
 guard per [HOST-SETUP.md](docs/HOST-SETUP.md). Before installing `box`,
-run `just <cmd>` from inside the repo dir (`~/dev/ai-sandbox`).
+run `just <cmd>` from inside the repo dir (`~/oss/ai-sandbox`).
 
 ```bash
 brew install lima just
-cp -R <this-repo> ~/dev/ai-sandbox   # outside ~/ai-projects, mounted :ro into VM
-cd ~/dev/ai-sandbox
+cp -R <this-repo> ~/oss/ai-sandbox   # outside ~/ai-projects, mounted :ro into VM
+cd ~/oss/ai-sandbox
 install -m 0755 bin/box ~/.dev/box
 
 box vm-up                     # create + provision the VM (first run ~5 min)
@@ -90,7 +90,7 @@ box verify                    # smoke tests: VM, images, sandbox semantics, conc
 
 # wire up your OpenCode Go + DeepSeek official keys
 mkdir -p ~/.ai-secrets && chmod 700 ~/.ai-secrets
-cp ~/dev/ai-sandbox/secrets/ai-gateway.env.example \
+cp ~/oss/ai-sandbox/secrets/ai-gateway.env.example \
    ~/.ai-secrets/ai-gateway.env
 chmod 600 ~/.ai-secrets/ai-gateway.env
 $EDITOR ~/.ai-secrets/ai-gateway.env

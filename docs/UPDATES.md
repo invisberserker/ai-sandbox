@@ -114,7 +114,7 @@ with `limactl`:
 ```bash
 limactl stop ai-box && limactl delete ai-box
 limactl start --name=ai-box --set '.cpus=8' --set '.memory="24GiB"' \
-    ~/dev/ai-sandbox/vm/ai-box.yaml
+    ~/oss/ai-sandbox/vm/ai-box.yaml
 box vm-up             # applies docker group, RAM secrets, and phantom tokens
 box build
 ```

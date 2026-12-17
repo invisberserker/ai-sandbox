@@ -10,7 +10,7 @@
 #   `just vm-rebuild` recreates it in minutes.
 #
 # USAGE
-#   Live control repo lives outside ~/ai-projects (default ~/dev/ai-sandbox;
+#   Live control repo lives outside ~/ai-projects (default ~/oss/ai-sandbox;
 #   mounted read-only at /mnt/ai-sandbox-repo — vm-up sets the exact path).
 #   For `just vm-up`; for a FRESH instance that is
 #   is `limactl start --name=ai-box …/vm/ai-box.yaml` (the file form means
@@ -77,7 +77,7 @@ mounts:
   - location: "~/.config/ai-sandbox-projects"
     mountPoint: "/mnt/sandbox-cfg"
     writable: false
-  - location: "~/dev/ai-sandbox"
+  - location: "~/oss/ai-sandbox"
     mountPoint: "/mnt/ai-sandbox-repo"
     writable: false
 

@@ -10,7 +10,7 @@ section here first.
 Tier 0  macOS host
         Source of truth for code (~/ai-projects/<proj>), per-project
         sandbox config (~/.config/ai-sandbox-projects/<proj>, shared
-        into the VM read-only), live control repo (~/dev/ai-sandbox,
+        into the VM read-only), live control repo (~/oss/ai-sandbox,
         shared into the VM read-only at /mnt/ai-sandbox-repo), and
         secrets (~/.ai-secrets, 0600, streamed into VM RAM on `vm-up` /
         `seed-secrets`, never mounted).
@@ -35,7 +35,7 @@ Tier 2  Per-flavor sandboxes  (sandbox/compose.sandbox.yaml)
 
 Lima mounts three paths: `~/ai-projects → /mnt/projects` (writable),
 `~/.config/ai-sandbox-projects → /mnt/sandbox-cfg` (read-only), and the
-live control repo `~/dev/ai-sandbox → /mnt/ai-sandbox-repo` (read-only). The
+live control repo `~/oss/ai-sandbox → /mnt/ai-sandbox-repo` (read-only). The
 rest of the Mac home — including `~/.ai-secrets` — does not exist from
 the VM's perspective: not read-only, absent. This is the strongest
 isolation property in the whole design and it costs nothing. Keeping

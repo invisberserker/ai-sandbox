@@ -4,12 +4,12 @@
 raw Justfile recipes); this page covers arguments, defaults, and verb choices.
 Every command runs **on the Mac** and wraps the two-hop path (limactl → docker
 inside the VM). Install `bin/box` to `~/.dev/box` per
-[HOST-SETUP.md](HOST-SETUP.md) (or run `just <cmd>` from `~/dev/ai-sandbox`).
+[HOST-SETUP.md](HOST-SETUP.md) (or run `just <cmd>` from `~/oss/ai-sandbox`).
 
 Every VM-touching command accepts `[vm]` as its trailing argument, falling
 back to `$VM_NAME` (shell or `.just.env`), then `ai-box`. Creation-time VM
 sizing/user overrides live in `.lima.env` (`.lima.env.example`). The live
-control repo lives outside `~/ai-projects` (recommended: `~/dev/ai-sandbox`).
+control repo lives outside `~/ai-projects` (recommended: `~/oss/ai-sandbox`).
 
 ## VM lifecycle
 

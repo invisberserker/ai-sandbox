@@ -79,7 +79,7 @@ _guard_live_repo base:
         cand_abs="$(cd -P "$cand" 2>/dev/null && pwd -P || true)"
         repo_abs="$(cd -P "{{repo_dir}}" 2>/dev/null && pwd -P || true)"
         if [ -n "$cand_abs" ] && [ "$cand_abs" = "$repo_abs" ]; then
-            echo "refusing to sandbox the live ai-sandbox control repo ({{repo_dir}}) — relocate it outside ~/ai-projects (e.g. ~/dev/ai-sandbox) and iterate in a separate clone like ~/ai-projects/ai-sandbox-dev" >&2
+            echo "refusing to sandbox the live ai-sandbox control repo ({{repo_dir}}) — relocate it outside ~/ai-projects (e.g. ~/oss/ai-sandbox) and iterate in a separate clone like ~/ai-projects/ai-sandbox-dev" >&2
             exit 1
         fi
     fi
