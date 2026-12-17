@@ -921,6 +921,15 @@ logs name="" first="" second="":
     # comment there.
     just -f {{justfile()}} compose "$vm" "$p" logs --tail 100 $follow agent
 
+# open [NAME|-dsh|-ch] [--print] [VM] — open -dsh/-ch Web UI in macOS browser (auto-auths or copies password).
+[group('projects')]
+[positional-arguments]
+open *args:
+    #!/bin/bash
+    set -euo pipefail
+    export BOX_CALLER_PWD="${BOX_CALLER_PWD:-{{invocation_directory()}}}"
+    bash "{{repo_dir}}/scripts/open.sh" "{{vm_name}}" "{{webui_port}}" "{{repo_dir}}" "$@"
+
 # clean [NAME|-flavor] [VM] — compose down for this flavor (containers, network, relays); volumes kept.
 [group('projects')]
 clean name="" vm=vm_name:

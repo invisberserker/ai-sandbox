@@ -155,6 +155,18 @@ _box() {
                 _box_vms
             fi
             ;;
+        open)
+            if (( CURRENT >= 3 )); then
+                local -a flags
+                flags=(
+                    '--print:print URL without opening browser'
+                    '--vm:target VM name'
+                )
+                _describe -t flags 'flag' flags
+                _box_projects_flavored
+                _box_vms
+            fi
+            ;;
         logs)
             if (( CURRENT == 3 )); then
                 _box_projects_flavored
