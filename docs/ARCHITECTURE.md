@@ -10,10 +10,12 @@ section here first.
 Tier 0  macOS host
         Source of truth for code (~/ai-projects/<proj>), per-project
         sandbox config (~/.config/ai-sandbox-projects/<proj>, shared
-        into the VM read-only), and secrets (~/.ai-secrets, 0600,
-        streamed into VM RAM on `vm-up` / `seed-secrets`, never mounted).
+        into the VM read-only), live control repo (~/oss/ai-sandbox,
+        shared into the VM read-only at /mnt/ai-sandbox-repo), and
+        secrets (~/.ai-secrets, 0600, streamed into VM RAM on `vm-up` /
+        `seed-secrets`, never mounted).
         The stack can write only ~/ai-projects (plus
-        ~/.config/ai-sandbox-projects on `just new`); nothing else on
+        ~/.config/ai-sandbox-projects on `box new`); nothing else on
         the Mac is touched.
 
 Tier 1  Lima VM "ai-box"  (vm/ai-box.yaml)
@@ -31,15 +33,16 @@ Tier 2  Per-flavor sandboxes  (sandbox/compose.sandbox.yaml)
 
 ### Tier 0 boundary
 
-Lima mounts exactly two paths: `~/ai-projects → /mnt/projects` (writable)
-and `~/.config/ai-sandbox-projects → /mnt/sandbox-cfg` (read-only). The
+Lima mounts three paths: `~/ai-projects → /mnt/projects` (writable),
+`~/.config/ai-sandbox-projects → /mnt/sandbox-cfg` (read-only), and the
+live control repo `~/oss/ai-sandbox → /mnt/ai-sandbox-repo` (read-only). The
 rest of the Mac home — including `~/.ai-secrets` — does not exist from
 the VM's perspective: not read-only, absent. This is the strongest
 isolation property in the whole design and it costs nothing. Keeping
 per-project configs (`.sandbox.env`, `.ai.env`) outside the writable
 workspace mount means an agent in `/workspace` cannot rewrite its own
 CPU/RAM/PID ceilings, ports, or startup env. Real API keys are streamed
-over SSH on `just vm-up` / `just seed-secrets` into RAM-only tmpfs
+over SSH on `box vm-up` / `box seed-secrets` into RAM-only tmpfs
 (`/run/ai-gateway/secrets.env`), so they never sit on the VM disk or in
 a virtiofs share. Everything else (user namespaces, cgroup limits, the
 gateway) is defense-in-depth behind it.
@@ -101,7 +104,7 @@ The flip side (a classic surprise, internalized in
 namespace are invisible to Lima's auto-forward. To reach them from the
 Mac, a sandbox can publish a per-flavor window (`SANDBOX_PORTS=1` +
 `PORT_BASE`, merged from `sandbox/compose.ports.yaml`) or a one-off relay
-(`just expose`); Lima then forwards the VM-side publish. Dev servers run
+(`box expose`); Lima then forwards the VM-side publish. Dev servers run
 *directly* in the sandbox (not via inner docker) are in the same
 situation.
 
@@ -130,14 +133,14 @@ base          ubuntu digest-pinned, system tools, inner docker-ce, sysbox tweaks
                        override; OpenCode Go catalog rewrite)               ← volatile
 ```
 
-A `just bump-agents && just build` rebuilds only the four agent tails
+A `box bump-agents && box build` rebuilds only the four agent tails
 (~1 min each with warm cache); the heavy toolchains layer is shared
 beneath all flavors — including whiteboard, which IS that layer — and only
 moves on monthly toolchain bumps. Agents get no runtime
 magic — plain binaries on PATH plus a baked provider config (or plain env)
 pointing at the credential gateway; per-CLI wiring lives in
 [AGENT-CONFIG.md](AGENT-CONFIG.md). Versions are pinned in one file
-(`docker-bake.hcl`) and refreshed by `scripts/bump.sh`; `just build` tags
+(`docker-bake.hcl`) and refreshed by `scripts/bump.sh`; `box build` tags
 each image `:latest` plus `:YYYYMMDD` so projects can pin known-good days.
 
 Two conventions matter if you edit the Dockerfile:
@@ -253,21 +256,22 @@ fetches by any project are served at local-disk speed. It also makes the
 post-`vm-rebuild` warm-up cheap, since the mirror's cache dies with the VM
 but refills once per image instead of once per project. Disk duplication
 per project-flavor remains by design — the isolation you bought — and
-`just purge <dead-project>[-dsh|-ch|-pi|-clean]` reclaims it.
+`box purge <dead-project>[-dsh|-ch|-pi|-clean]` reclaims it.
 
 ## Ephemerality ladder
 
-0. **Auto APFS CoW snapshots (`just rollback <p>`)** — `just up` (when
-   not already running) and `just shell` snapshot `~/ai-projects/<p>` to
-   `~/.ai-snapshots/<p>/<timestamp>/` (`cp -cR`, keeping the newest 3),
-   giving instant workspace rollback across both tracked and untracked
-   files.
-1. **`just shell <p>[-dsh|-ch|-pi|-clean]`** — new container each run: OS-level
+0. **APFS CoW snapshots (`box snapshot <p>`, `box rollback <p>`)** — `box up` (when
+   not already running) and `box shell` snapshot `~/ai-projects/<p>` to
+   `~/.ai-snapshots/<p>/<timestamp>/` (`cp -cR`, keeping the newest 3), and
+   `box snapshot <p> [label]` creates manual mid-session checkpoints (never
+   pruned by auto retention). Inspect diffs with `box rollback <p> --diff <snap>`,
+   restore a single file/dir with `--path <relpath>`, or full-restore.
+1. **`box shell <p>[-dsh|-ch|-pi|-clean]`** — new container each run: OS-level
    mutations (global packages, /etc, rogue cron) vanish; volumes persist.
-2. **`just purge <p>[-dsh|-ch|-pi|-clean]`** — also deletes that flavor's volumes
+2. **`box purge <p>[-dsh|-ch|-pi|-clean]`** — also deletes that flavor's volumes
    (inner images, caches, agent state; the `-dsh` form includes the
    `dsh-home` volume, the `-pi` form `pi-home`).
-3. **`just nuke` / `vm-rebuild`** — VM deleted; survivors are exactly the
+3. **`box nuke` / `vm-rebuild`** — VM deleted; survivors are exactly the
    things that live on the Mac (source, `~/.config/ai-sandbox-projects`,
    `~/.ai-snapshots`, secrets). The rebuild is minutes because everything
    else is code.

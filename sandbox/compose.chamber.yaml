@@ -1,29 +1,9 @@
 # =============================================================================
-# OpenChamber (chamber) override — merged by the Justfile for `-ch`
-# projects after compose.sandbox.yaml (and compose.ports.yaml when
-# SANDBOX_PORTS=1).
+# OpenChamber (chamber) override — merged for `-ch` projects
 # =============================================================================
-# The chamber image runs the OpenChamber web workspace (OpenCode engine) as
-# its session process (image CMD), and the base compose file publishes no
-# ports. This override:
-#   - labels the container for the VM-side Caddy Web UI reverse proxy
-#     (ai-webui.service on 127.0.0.1:${WEBUI_PORT:-4080}), so it is reached
-#     at http://<proj>-ch.localhost:4080 with no raw container UI port
-#     published on VM loopback;
-#   - REPLACES any opencode window from compose.ports.yaml with an empty
-#     `ports: !override []` list (compose >= 2.24), so a chamber sandbox
-#     never inherits the opencode port range;
-#   - passes the UI password knob through (empty = the launcher generates
-#     one per boot and prints it: `just logs <p>-ch`).
-#
-# State needs NO extra volume: OpenChamber lives under ~/.config/openchamber
-# and its OpenCode engine under ~/.config/opencode + ~/.local/share/opencode
-# — all on the standard home-config/home-local volumes every flavor already
-# mounts. The image seeds a fresh home-config volume with the baked
-# gateway-wired opencode.json (the same file the opencode flavor bakes).
-#
-# The chamber dev-server window is opt-in: compose.chamber.ports.yaml is
-# merged after this file only when SANDBOX_PORTS=1.
+# Fronted by VM-side Caddy (`http://<proj>-ch.localhost:4080`), clears the
+# opencode port window (`ports: !override []`), and persists state on standard
+# `home-config` / `home-local` volumes. Open with `box open <p>-ch`.
 # =============================================================================
 services:
   agent:
@@ -36,9 +16,7 @@ services:
       - CHAMBER_CONTAINER_PORT=3000
       - WEBUI_PORT=${WEBUI_PORT:-4080}
       - CHAMBER_PUBLIC_HOST=${COMPOSE_PROJECT_NAME}.localhost
-      # Optional fixed UI password; empty = generated per boot (printed in
-      # the startup log: just logs <p>-ch). Either way it gates the
-      # UI behind the Caddy proxy; the browser asks for it on first visit.
+      # Optional fixed UI password; empty = generated per boot (`box open`/`logs`).
       - CHAMBER_UI_PASSWORD=${CHAMBER_UI_PASSWORD:-}
     # No raw UI port published; Caddy reaches :3000 over the compose network.
     # compose.chamber.ports.yaml (opt-in) replaces this list with the dev window.

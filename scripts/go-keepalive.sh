@@ -2,7 +2,7 @@
 # =============================================================================
 # go-keepalive.sh — the OpenCode Go "dad joke" ping (runs INSIDE a sandbox)
 # =============================================================================
-# Invoked by `just activate` (Justfile): it scaffolds the `go-keepalive`
+# Invoked by `box activate` (Justfile): it scaffolds the `go-keepalive`
 # burner project, copies this file into the project dir (bind-mounted at
 # /workspace inside the sandbox), runs it in a one-off container, then
 # purges the volumes and deletes the dir.
@@ -15,7 +15,7 @@
 # dad joke is the payload: cheap, harmless, and human-readable proof.
 #
 # The curl is a ONE-LINER by design — this is also the line to paste at
-# an interactive `just shell <project>` prompt:
+# an interactive `box shell <project>` prompt:
 #
 #   curl -s -H "Authorization: Bearer $OPENCODE_API_KEY" -H "x-opencode-session: $(cat /proc/sys/kernel/random/uuid)" -H 'content-type: application/json' -d '{"model":"deepseek-v4.1-flash","messages":[{"role":"user","content":"tell me a dad joke"}],"max_tokens":100}' http://host.docker.internal:4000/opencode-go/inference/go/v1/chat/completions
 #

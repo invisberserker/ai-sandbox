@@ -10,8 +10,9 @@
 #   `just vm-rebuild` recreates it in minutes.
 #
 # USAGE
-#   Repo lives at ~/ai-projects/ai-sandbox on the Mac (provisioning reads
-#   it through the mount below). `just vm-up`; for a FRESH instance that
+#   Live control repo lives outside ~/ai-projects (default ~/oss/ai-sandbox;
+#   mounted read-only at /mnt/ai-sandbox-repo — vm-up sets the exact path).
+#   For `just vm-up`; for a FRESH instance that is
 #   is `limactl start --name=ai-box …/vm/ai-box.yaml` (the file form means
 #   create; an existing instance is `limactl start ai-box`).
 #   Machine-local overrides (guest username, sizing): .lima.env at the
@@ -59,11 +60,13 @@ images:
 # --- File sharing ---------------------------------------------------------------
 # virtiofs: the only host-sharing fast enough for source-tree I/O.
 # SCOPE IS THE TIER-0 SECURITY BOUNDARY (docs/SECURITY.md): the VM sees
-# exactly two paths — ~/ai-projects (writable) and
+# exactly three paths — ~/ai-projects (writable),
 # ~/.config/ai-sandbox-projects (READ-ONLY per-project sandbox configs so
 # agents in /workspace cannot tamper with limits, ports, or gateway
-# tokens). Real API keys (~/.ai-secrets/ai-gateway.env) are NEVER mounted
-# into the VM; `just vm-up` / `just seed-secrets` stream them into RAM
+# tokens), and the live ai-sandbox repo (READ-ONLY at /mnt/ai-sandbox-repo
+# so a VM compromise cannot mutate Mac-executed Justfile/scripts). Real API
+# keys (~/.ai-secrets/ai-gateway.env) are NEVER mounted into the VM;
+# `just vm-up` / `just seed-secrets` stream them into RAM
 # (/run/ai-gateway/secrets.env) over SSH.
 # Everything else on the Mac does not exist from the VM's point of view.
 mountType: "virtiofs"
@@ -73,6 +76,9 @@ mounts:
     writable: true
   - location: "~/.config/ai-sandbox-projects"
     mountPoint: "/mnt/sandbox-cfg"
+    writable: false
+  - location: "~/oss/ai-sandbox"
+    mountPoint: "/mnt/ai-sandbox-repo"
     writable: false
 
 # Lima's bundled containerd is disabled: the VM is a pure appliance whose
@@ -275,15 +281,22 @@ provision:
       printf "DOCKER_GATEWAY=%s\n" "$DOCKER_GATEWAY" > /etc/ai-gateway/bridge.env
       # Virtiofs mounts race provisioning right after boot; wait briefly for
       # the repo to appear before copying config out of it.
+      REPO_IN_VM=""
       for _ in $(seq 1 30); do
-        [ -f /mnt/projects/ai-sandbox/gateway/Caddyfile ] && break
+        if [ -f /mnt/ai-sandbox-repo/gateway/Caddyfile ]; then
+          REPO_IN_VM="/mnt/ai-sandbox-repo"
+          break
+        elif [ -f /mnt/projects/ai-sandbox/gateway/Caddyfile ]; then
+          REPO_IN_VM="/mnt/projects/ai-sandbox"
+          break
+        fi
         sleep 1
       done
-      if [ -f /mnt/projects/ai-sandbox/gateway/Caddyfile ]; then
-        install -m 0644 /mnt/projects/ai-sandbox/gateway/Caddyfile /etc/ai-gateway/Caddyfile
+      if [ -n "$REPO_IN_VM" ] && [ -f "$REPO_IN_VM/gateway/Caddyfile" ]; then
+        install -m 0644 "$REPO_IN_VM/gateway/Caddyfile" /etc/ai-gateway/Caddyfile
       fi
-      if [ -f /mnt/projects/ai-sandbox/gateway/tokens.placeholder.caddy ]; then
-        install -m 0600 /mnt/projects/ai-sandbox/gateway/tokens.placeholder.caddy /etc/ai-gateway/tokens.placeholder.caddy
+      if [ -n "$REPO_IN_VM" ] && [ -f "$REPO_IN_VM/gateway/tokens.placeholder.caddy" ]; then
+        install -m 0600 "$REPO_IN_VM/gateway/tokens.placeholder.caddy" /etc/ai-gateway/tokens.placeholder.caddy
       else
         install -m 0600 /dev/null /etc/ai-gateway/tokens.placeholder.caddy
       fi
@@ -350,15 +363,22 @@ provision:
       #!/bin/bash
       set -euxo pipefail
       install -d -m 0755 /etc/ai-webui /run/ai-webui
+      REPO_IN_VM=""
       for _ in $(seq 1 30); do
-        [ -f /mnt/projects/ai-sandbox/gateway/webui.Caddyfile ] && break
+        if [ -f /mnt/ai-sandbox-repo/gateway/webui.Caddyfile ]; then
+          REPO_IN_VM="/mnt/ai-sandbox-repo"
+          break
+        elif [ -f /mnt/projects/ai-sandbox/gateway/webui.Caddyfile ]; then
+          REPO_IN_VM="/mnt/projects/ai-sandbox"
+          break
+        fi
         sleep 1
       done
-      if [ -f /mnt/projects/ai-sandbox/gateway/webui.Caddyfile ]; then
-        install -m 0644 /mnt/projects/ai-sandbox/gateway/webui.Caddyfile /etc/ai-webui/Caddyfile
+      if [ -n "$REPO_IN_VM" ] && [ -f "$REPO_IN_VM/gateway/webui.Caddyfile" ]; then
+        install -m 0644 "$REPO_IN_VM/gateway/webui.Caddyfile" /etc/ai-webui/Caddyfile
       fi
-      if [ -f /mnt/projects/ai-sandbox/scripts/webui-sync.sh ]; then
-        bash /mnt/projects/ai-sandbox/scripts/webui-sync.sh
+      if [ -n "$REPO_IN_VM" ] && [ -f "$REPO_IN_VM/scripts/webui-sync.sh" ]; then
+        bash "$REPO_IN_VM/scripts/webui-sync.sh"
       fi
 
   # --- 7. VM resolver: bypass the NAT DNS proxy --------------------------------

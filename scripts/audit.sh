@@ -8,16 +8,20 @@
 # =============================================================================
 set -euo pipefail
 
+SCRIPT_DIR="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+REPO_DIR="$(cd -P "$SCRIPT_DIR/.." && pwd -P)"
+
 usage() {
     cat <<'EOF'
 usage:
-  box audit [project] [options]
+  box audit [project|.] [options]
 
 options:
   -f, --follow          stream live gateway audit entries (like kubectl logs -f)
   -n, --tail <N|all>    show last N matching entries (default: 50)
       --denied          only show 401/403 or denied entries
-      --summary         summarize request counts per project and provider
+      --notify          (with -f) trigger macOS notification on 401/403/denied
+      --summary         summarize counts, req/h, p50/p95 latency, and bytes
       --raw             print raw filtered JSON log lines
       --vm <name>       target VM name (default from $VM_NAME / .just.env / ai-box)
   -h, --help            show this help
@@ -30,6 +34,7 @@ shift
 follow=0
 lines="50"
 denied=0
+notify=0
 summary=0
 raw=0
 proj=""
@@ -57,6 +62,10 @@ while [ "$#" -gt 0 ]; do
             ;;
         --denied)
             denied=1
+            shift
+            ;;
+        --notify)
+            notify=1
             shift
             ;;
         --summary)
@@ -98,6 +107,9 @@ done
 [[ "$vm" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "invalid VM name '$vm'" >&2; exit 1; }
 
 if [ -n "$proj" ]; then
+    if [ "$proj" = "." ]; then
+        proj="$(bash "$SCRIPT_DIR/resolve-project.sh" --repo-dir "$REPO_DIR")"
+    fi
     case "$proj" in
         *-dsh)   proj="${proj%-dsh}" ;;
         *-ch)    proj="${proj%-ch}" ;;
@@ -120,12 +132,64 @@ if [ "$summary" = 1 ] && [ "$follow" = 1 ]; then
     exit 1
 fi
 
+if [ "$notify" = 1 ] && [ "$follow" != 1 ]; then
+    echo "--notify requires -f/--follow" >&2
+    exit 1
+fi
+
+if [ "$notify" = 1 ] && [ "$summary" = 1 ]; then
+    echo "cannot combine --notify with --summary" >&2
+    exit 1
+fi
+
 color=0
 if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
     color=1
 fi
 
-rc=0
+notify_mac() { # <msg> <sub>
+    command -v osascript >/dev/null 2>&1 || return 0
+    osascript -e 'on run {msg, sub}' \
+      -e 'display notification msg with title "ai-sandbox gateway" subtitle sub' \
+      -e 'end run' -- "$1" "$2" >/dev/null 2>&1 || true
+}
+
+notify_stream() {
+    local line clean st proj_col prov_col meth_col uri_col
+    while IFS= read -r line; do
+        printf '%s\n' "$line"
+        if [ "$raw" = "1" ]; then
+            if command -v jq >/dev/null 2>&1; then
+                clean="$(printf '%s\n' "$line" | jq -r '
+                    ((.resp_headers["Ai-Project"] // .project // .ai_project // "-") | if . == "" then "-" else . end) as $p
+                    | ((.resp_headers["Ai-Provider"] // .provider // "-") | if . == "" then "-" else . end) as $v
+                    | (.status // 0) as $s
+                    | if ($s == 401 or $s == 403 or $p == "denied") then
+                        [($s | tostring), $p, $v, (.request.method // "?"), (.request.uri // "?")] | @tsv
+                      else empty end
+                ' 2>/dev/null || true)"
+                if [ -n "$clean" ]; then
+                    IFS=$'\t' read -r st proj_col prov_col meth_col uri_col <<< "$clean"
+                    notify_mac "$st $meth_col $uri_col" "$proj_col ($prov_col)"
+                fi
+            fi
+        else
+            clean="$(printf '%s\n' "$line" | sed $'s/\x1b\\[[0-9;?]*[a-zA-Z]//g')"
+            if [[ "$clean" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}[[:space:]]+[0-9]{2}:[0-9]{2}:[0-9]{2}Z[[:space:]]+([0-9]+)[[:space:]]+([^[:space:]]+)[[:space:]]+([^[:space:]]+)[[:space:]]+([^[:space:]]+)[[:space:]]+([^[:space:]]+) ]]; then
+                st="${BASH_REMATCH[1]}"
+                proj_col="${BASH_REMATCH[2]}"
+                prov_col="${BASH_REMATCH[3]}"
+                meth_col="${BASH_REMATCH[4]}"
+                uri_col="${BASH_REMATCH[5]}"
+                if [ "$st" = "401" ] || [ "$st" = "403" ] || [ "$proj_col" = "denied" ]; then
+                    notify_mac "$st $meth_col $uri_col" "$proj_col ($prov_col)"
+                fi
+            fi
+        fi
+    done
+}
+
+run_audit() {
 limactl shell "$vm" -- sudo bash -lc '
 set -euo pipefail
 log="/var/log/ai-gateway/access.log"
@@ -167,6 +231,28 @@ jq_filter="
 
 if [ "$summary" = "1" ]; then
     jq -Rnr --arg proj "$proj" --arg denied "$denied" "
+      def fmt_bytes(\$b):
+        if \$b >= 1073741824 then ((((\$b / 1073741824) * 10 | round) / 10 | tostring) + \"GiB\")
+        elif \$b >= 1048576 then ((((\$b / 1048576) * 10 | round) / 10 | tostring) + \"MiB\")
+        elif \$b >= 1024 then ((((\$b / 1024) * 10 | round) / 10 | tostring) + \"KiB\")
+        else ((\$b | floor | tostring) + \"B\")
+        end;
+      def fmt_dur(\$d):
+        ((((\$d // 0) * 100 | round) / 100 | tostring) + \"s\");
+      def pct(\$arr; \$p):
+        (\$arr | sort) as \$s
+        | if (\$s | length) == 0 then \"0s\"
+          else fmt_dur(\$s[(((\$s | length) - 1) * \$p / 100 | ceil)])
+          end;
+      def req_h(\$rows):
+        ([\$rows[] | ._ts | select(. > 0)]) as \$ts
+        | if (\$ts | length) < 2 then (\$rows | length | tostring)
+          else
+            ((\$ts | max) - (\$ts | min)) as \$span
+            | if \$span >= 60 then ((((\$rows | length) * 3600 / \$span) * 10 | round) / 10 | tostring)
+              else (\$rows | length | tostring)
+              end
+          end;
       [ inputs | $jq_select
         | select((\$proj == \"\") or (._proj == \$proj))
         | select((\$denied == \"0\") or (._status == 401 or ._status == 403 or ._proj == \"denied\"))
@@ -174,11 +260,13 @@ if [ "$summary" = "1" ]; then
       | if (\$rows | length) == 0 then
           \"(no matching gateway audit entries)\"
         else
-          ( [\"PROJECT\", \"PROVIDER\", \"TOTAL\", \"2XX\", \"401\", \"403\", \"OTHER\"] | @tsv ),
+          ( [\"PROJECT\", \"PROVIDER\", \"TOTAL\", \"2XX\", \"401\", \"403\", \"OTHER\", \"REQ/H\", \"P50\", \"P95\", \"BYTES\"] | @tsv ),
           ( \$rows
             | group_by([._proj, ._prov])
             | sort_by([(.[0]._proj), (.[0]._prov)])
             | .[]
+            | ([.[] | ._dur]) as \$durs
+            | ([.[] | (.size // 0)] | add // 0) as \$bytes
             | [
                 .[0]._proj,
                 .[0]._prov,
@@ -186,7 +274,11 @@ if [ "$summary" = "1" ]; then
                 ([.[] | select(._status >= 200 and ._status < 300)] | length | tostring),
                 ([.[] | select(._status == 401)] | length | tostring),
                 ([.[] | select(._status == 403)] | length | tostring),
-                ([.[] | select(._status < 200 or (._status >= 300 and ._status != 401 and ._status != 403))] | length | tostring)
+                ([.[] | select(._status < 200 or (._status >= 300 and ._status != 401 and ._status != 403))] | length | tostring),
+                req_h(.),
+                pct(\$durs; 50),
+                pct(\$durs; 95),
+                fmt_bytes(\$bytes)
               ] | @tsv
           )
         end
@@ -250,7 +342,15 @@ else
         jq -Rr --arg proj "$proj" --arg denied "$denied" "$jq_filter | $jq_out" "$log" | tail -n "$lines" | format_stream
     fi
 fi
-' _ "$proj" "$follow" "$lines" "$denied" "$summary" "$raw" "$color" || rc=$?
+' _ "$proj" "$follow" "$lines" "$denied" "$summary" "$raw" "$color"
+}
+
+rc=0
+if [ "$notify" = 1 ]; then
+    run_audit | notify_stream || rc=$?
+else
+    run_audit || rc=$?
+fi
 
 if [ "$follow" = 1 ] && [ "$rc" -eq 130 ]; then
     exit 0

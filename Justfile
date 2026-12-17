@@ -1,33 +1,10 @@
 # =============================================================================
-# ai-sandbox — day-2 operations surface.
-# Install just on the Mac:  brew install just
-# List tasks:               just --list
-# Full reference:          docs/COMMANDS.md
+# ai-sandbox — Justfile recipes (invoked via `box` shim or `just` in repo).
+# Menu: `box --list`  |  Full reference: docs/COMMANDS.md
 #
-# The happy paths:
-#   just vm-up && just build && just verify
-#   just new proj-alpha && just up proj-alpha
-#   just new web-proj  && just up web-proj-dsh      (DeepSeek web UI)
-#   just new web-proj  && just up web-proj-ch       (OpenChamber web UI)
-#   just new tools     && just up tools-pi          (Pi coding agent TUI)
-#   just new tools     && just up tools-clean       (no agent CLI)
-# Weekly:   just bump-agents && just build && just verify
-# Idle AM:  just activate            (OpenCode Go keepalive: dad-joke ping)
-# Reset:    just vm-rebuild   (VM)  /  just purge proj-alpha  (one flavor)
-#
-# FLAVORS: every project verb takes the project name with an optional
-# flavor suffix — `test` (OpenCode TUI), `test-dsh` (DeepSeek Harness),
-# `test-ch` (OpenChamber web workspace, OpenCode engine), `test-pi`
-# (Pi coding agent TUI), `test-clean` (ai-whiteboard, no agent CLI). All
-# mount the same ~/ai-projects/test dir;
-# the suffix namespaces containers/volumes/networks (the compose project
-# name) and selects the image. Same flavor twice concurrently is refused
-# where it would corrupt (`shell` vs `up`).
-#
-# VM names: commands take the VM name as a trailing argument
-# (just vm-up my-box), else $VM_NAME from your shell or .just.env,
-# else "ai-box". VM build settings (guest user, sizing): .lima.env —
-# one limactl --set per line, applied at creation.
+# Flavors (suffix on project name):
+#   <name> (opencode) | -dsh (deepseek web) | -ch (openchamber web) | -pi | -clean
+# VM target: trailing arg, else $VM_NAME (shell / .just.env), else "ai-box".
 # =============================================================================
 
 # .just.env (optional, gitignored): a VM_NAME=… line here becomes the
@@ -38,11 +15,15 @@ set dotenv-path := ".just.env"
 vm_name    := env_var_or_default("VM_NAME", "ai-box")
 webui_port := env_var_or_default("WEBUI_PORT", "4080")
 repo_dir   := justfile_directory()
-repo_in_vm := "/mnt/projects/ai-sandbox" # the repo as seen INSIDE the VM
+repo_in_vm := env_var_or_default("AI_SANDBOX_REPO_IN_VM", "") # empty = auto-detect /mnt/ai-sandbox-repo -> /mnt/projects/ai-sandbox inside VM
 cfg_root   := env_var("HOME") / ".config/ai-sandbox-projects"
 cfg_in_vm  := "/mnt/sandbox-cfg"         # read-only per-project config mount inside the VM
 
 # ─── internal plumbing ────────────────────────────────────────────────────────
+
+[private]
+default:
+    @bash "{{repo_dir}}/scripts/help.sh"
 
 # internal: print the NAMES of this project-flavor's currently RUNNING
 # containers (the `up` service container and any live `shell` one-offs),
@@ -78,48 +59,38 @@ _webui_sync vm:
     set -euo pipefail
     vm="{{vm}}"
     [[ "$vm" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "invalid VM name '$vm'" >&2; exit 1; }
-    limactl shell "$vm" -- sudo bash "{{repo_in_vm}}/scripts/webui-sync.sh"
+    limactl shell "$vm" -- sudo bash -lc '
+      r="${1:-}"
+      if [ -z "$r" ]; then
+        if [ -d /mnt/ai-sandbox-repo ]; then r="/mnt/ai-sandbox-repo"; else r="/mnt/projects/ai-sandbox"; fi
+      fi
+      exec bash "${r}/scripts/webui-sync.sh"
+    ' _ "{{repo_in_vm}}"
+
+# internal: refuse to sandbox the live control repo itself.
+[private]
+_guard_live_repo base:
+    #!/bin/bash
+    set -euo pipefail
+    base="{{base}}"
+    projects_root="${AI_PROJECTS_DIR:-$HOME/ai-projects}"
+    cand="$projects_root/$base"
+    if [ -d "$cand" ] && [ -d "{{repo_dir}}" ]; then
+        cand_abs="$(cd -P "$cand" 2>/dev/null && pwd -P || true)"
+        repo_abs="$(cd -P "{{repo_dir}}" 2>/dev/null && pwd -P || true)"
+        if [ -n "$cand_abs" ] && [ "$cand_abs" = "$repo_abs" ]; then
+            echo "refusing to sandbox the live ai-sandbox control repo ({{repo_dir}}) — relocate it outside ~/ai-projects (e.g. ~/oss/ai-sandbox) and iterate in a separate clone like ~/ai-projects/ai-sandbox-dev" >&2
+            exit 1
+        fi
+    fi
 
 # internal: create an APFS CoW snapshot of ~/ai-projects/<base> under ~/.ai-snapshots/<base>/<ts>
-# and prune to SANDBOX_SNAPSHOT_KEEP (default 3). Non-fatal on error; opt out with SANDBOX_SNAPSHOT=0.
+# and prune auto snapshots to SANDBOX_SNAPSHOT_KEEP (default 3).
 [private]
 _snapshot base:
     #!/bin/bash
     set -euo pipefail
-    base="{{base}}"
-    [[ "$base" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || { echo "invalid project name '$base'" >&2; exit 1; }
-    d="$HOME/ai-projects/$base"
-    cfg="{{cfg_root}}/$base/.sandbox.env"
-    [ -d "$d" ] || exit 0
-    env_value() {
-        [ -f "$1" ] || return 0
-        sed -n "s/^$2=//p" "$1" | tail -1 \
-          | sed 's/[[:space:]]*#.*$//; s/^[[:space:]]*//; s/[[:space:]]*$//'
-    }
-    snap_on="$(env_value "$cfg" SANDBOX_SNAPSHOT)"
-    [ "${snap_on:-1}" = "0" ] && exit 0
-    keep="$(env_value "$cfg" SANDBOX_SNAPSHOT_KEEP)"
-    case "${keep:-3}" in
-        ''|*[!0-9]*|0) keep=3 ;;
-        *) keep="${keep:-3}" ;;
-    esac
-    snap_root="$HOME/.ai-snapshots/$base"
-    mkdir -p "$snap_root"
-    ts="$(date +%Y%m%d-%H%M%S)"
-    if [ -e "$snap_root/$ts" ]; then
-        sleep 1
-        ts="$(date +%Y%m%d-%H%M%S)"
-    fi
-    if cp -cR "$d" "$snap_root/$ts" 2>/dev/null; then
-        echo "snapshot: ~/.ai-snapshots/$base/$ts"
-        (ls -1 "$snap_root" 2>/dev/null | grep -E '^[0-9]{8}-[0-9]{6}$' | sort -r | tail -n +"$((keep + 1))" || true) \
-          | while IFS= read -r old; do
-              [ -n "$old" ] && rm -rf "$snap_root/$old"
-            done
-    else
-        rm -rf "$snap_root/$ts" 2>/dev/null || true
-        echo "WARN: APFS CoW snapshot failed for '$base' (continuing without snapshot)" >&2
-    fi
+    bash "{{repo_dir}}/scripts/snapshot.sh" --auto "{{base}}"
 
 # internal: remove this project-flavor's expose relays (label-scoped).
 # Called by clean/purge BEFORE `compose down` so the network removal
@@ -135,22 +106,10 @@ sweep_relays vm project:
     limactl shell "$vm" -- bash -lc \
       'ids="$(docker ps -aq --filter "label=ai-sandbox.relay=$1")"; [ -n "$ids" ] && docker rm -f $ids >/dev/null; exit 0' _ "$p"
 
-# internal: docker compose against a project sandbox. The project arg may
-# carry a flavor suffix: `-dsh` selects the DeepSeek Harness override and
-# image, `-ch` the OpenChamber override and image (`ai-chamber`), `-pi` the Pi
-# override and image, `-clean` ai-whiteboard, and the bare name is
-# OpenCode. The DIR is always the bare
-# name. This recipe runs on the MAC (guards check ~/ai-projects, the mount
-# source); docker compose itself runs in the VM via limactl shell.
-# --project-directory is explicit so bind mounts resolve against the
-# project dir; --env-file points at .sandbox.env (never a repo's .env).
-# File ORDER matters: compose.ports.yaml (only when SANDBOX_PORTS=1) comes
-# BEFORE compose.dsh.yaml / compose.chamber.yaml, whose `ports: !override`
-# REPLACES the opencode window. The dsh/chamber dev windows are their own
-# opt-in files, merged LAST. compose.pi.yaml carries no `ports:` key (pi
-# is a TUI), so the plain opencode window passes through it untouched.
-# That order relies on docker compose >= 2.24
-# (the same floor as env_file `required: false` in compose.sandbox.yaml).
+# internal: run docker compose for a project-flavor inside the VM.
+# File order matters (requires compose >= 2.24): compose.ports.yaml comes
+# before compose.{dsh,chamber}.yaml (`ports: !override`), and per-flavor
+# dev-window overrides merge after. See docs/ARCHITECTURE.md.
 [private]
 compose vm project *args:
     #!/bin/bash
@@ -167,6 +126,7 @@ compose vm project *args:
       *)       base="$p";          flavor="opencode" ;;
     esac
     [[ "$base" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || { echo "invalid project name '$base'" >&2; exit 1; }
+    just -f {{justfile()}} _guard_live_repo "$base"
     d="$HOME/ai-projects/$base"
     g="/mnt/projects/$base"
     cfg_dir="{{cfg_root}}/$base"
@@ -196,25 +156,26 @@ compose vm project *args:
     fi
     ports_on=0
     [ "$(env_value "$cfg_dir/.sandbox.env" SANDBOX_PORTS)" = "1" ] && ports_on=1
-    files=(-f "{{repo_in_vm}}/sandbox/compose.sandbox.yaml")
+    rel_files=("sandbox/compose.sandbox.yaml")
     if [ "$ports_on" = "1" ]; then
-        files+=(-f "{{repo_in_vm}}/sandbox/compose.ports.yaml")
+        rel_files+=("sandbox/compose.ports.yaml")
     fi
     if [ "$flavor" = "deepseek" ]; then
-        files+=(-f "{{repo_in_vm}}/sandbox/compose.dsh.yaml")
+        rel_files+=("sandbox/compose.dsh.yaml")
         if [ "$ports_on" = "1" ]; then
-            files+=(-f "{{repo_in_vm}}/sandbox/compose.dsh.ports.yaml")
+            rel_files+=("sandbox/compose.dsh.ports.yaml")
         fi
     fi
     if [ "$flavor" = "chamber" ]; then
-        files+=(-f "{{repo_in_vm}}/sandbox/compose.chamber.yaml")
+        rel_files+=("sandbox/compose.chamber.yaml")
         if [ "$ports_on" = "1" ]; then
-            files+=(-f "{{repo_in_vm}}/sandbox/compose.chamber.ports.yaml")
+            rel_files+=("sandbox/compose.chamber.ports.yaml")
         fi
     fi
     if [ "$flavor" = "pi" ]; then
-        files+=(-f "{{repo_in_vm}}/sandbox/compose.pi.yaml")
+        rel_files+=("sandbox/compose.pi.yaml")
     fi
+    mask_file="$(bash "{{repo_dir}}/scripts/compose-masks.sh" "$base" "$d" "$g" "$cfg_dir" "$cfg_g")"
     # A FOLLOWING log stream is infinite by design. Ctrl+C travels through
     # the ssh pty as the remote side exiting 130 — the follow's intended
     # end, not a failure. Remap 130 → 0 for follow invocations only, so
@@ -223,10 +184,32 @@ compose vm project *args:
     # casing (an interrupted dump is a real interruption); every other
     # verb keeps honest failure reporting.
     rc=0
-    limactl shell "$vm" -- bash -lc \
-      'cd "$1" && export SANDBOX_IMAGE="$2" SANDBOX_CFG_DIR="$3" COMPOSE_PROJECT_NAME="$4" WEBUI_PORT="$5" && shift 5 && docker compose --env-file "$SANDBOX_CFG_DIR/.sandbox.env" "$@"' \
-      _ "$g" "ai-$flavor:${tag:-latest}" "$cfg_g" "$p" "{{webui_port}}" \
-      "${files[@]}" --project-directory . --project-name "$p" {{args}} || rc=$?
+    limactl shell "$vm" -- bash -lc '
+      cd "$1"
+      export SANDBOX_IMAGE="$2" SANDBOX_CFG_DIR="$3" COMPOSE_PROJECT_NAME="$4" WEBUI_PORT="$5"
+      mask="$6"
+      r_override="$7"
+      shift 7
+      if [ -n "$r_override" ]; then
+        repo_vm="$r_override"
+      elif [ -d /mnt/ai-sandbox-repo ]; then
+        repo_vm="/mnt/ai-sandbox-repo"
+      else
+        repo_vm="/mnt/projects/ai-sandbox"
+      fi
+      cfiles=()
+      while [ "$#" -gt 0 ]; do
+        case "$1" in
+          --*) break ;;
+          *) cfiles+=(-f "${repo_vm}/$1"); shift ;;
+        esac
+      done
+      if [ -n "$mask" ]; then
+        cfiles+=(-f "$mask")
+      fi
+      exec docker compose --env-file "$SANDBOX_CFG_DIR/.sandbox.env" "${cfiles[@]}" "$@"
+    ' _ "$g" "ai-$flavor:${tag:-latest}" "$cfg_g" "$p" "{{webui_port}}" "$mask_file" "{{repo_in_vm}}" \
+      "${rel_files[@]}" --project-directory . --project-name "$p" {{args}} || rc=$?
     case "{{args}}" in
         logs*\ -f\ *|logs*\ --follow\ *) [ "$rc" -eq 130 ] && exit 0 ;;
     esac
@@ -234,7 +217,7 @@ compose vm project *args:
 
 # ─── VM lifecycle ─────────────────────────────────────────────────────────────
 
-# vm-up [NAME] — create/provision the VM, or start an existing one.
+# Create/start VM, migrate mounts & seed secrets
 [group('vm')]
 vm-up name=vm_name:
     #!/bin/bash
@@ -252,18 +235,38 @@ vm-up name=vm_name:
     if limactl list -q 2>/dev/null | grep -q "^${vm}$"; then exists=1; fi
     if [ "$exists" = 1 ]; then
         vm_dir="$(limactl list "$vm" --format '{{"{{"}}.Dir{{"}}"}}' 2>/dev/null || true)"
-        if [ -n "$vm_dir" ] && [ -f "$vm_dir/lima.yaml" ] \
-           && { ! grep -q '/mnt/sandbox-cfg' "$vm_dir/lima.yaml" || grep -q '/mnt/secrets' "$vm_dir/lima.yaml"; }; then
-            echo "VM '$vm' mounts need updating (mount ~/.config/ai-sandbox-projects ro; drop /mnt/secrets)."
-            read -r -p "Apply updated mounts to VM '$vm'? This restarts the VM and stops running sandboxes. [y/N] " a
-            [ "$a" = "y" ] || exit 1
-            if [ "$(limactl list "$vm" --format '{{"{{"}}.Status{{"}}"}}' 2>/dev/null || true)" = "Running" ]; then
-                limactl stop "$vm"
+        if [ -n "$vm_dir" ] && [ -f "$vm_dir/lima.yaml" ]; then
+            needs_mount_update=0
+            if ! grep -q '/mnt/sandbox-cfg' "$vm_dir/lima.yaml" \
+               || grep -q '/mnt/secrets' "$vm_dir/lima.yaml" \
+               || ! grep -q '/mnt/ai-sandbox-repo' "$vm_dir/lima.yaml"; then
+                needs_mount_update=1
             fi
-            limactl edit "$vm" --set '.mounts = [{"location":"~/ai-projects","mountPoint":"/mnt/projects","writable":true},{"location":"~/.config/ai-sandbox-projects","mountPoint":"/mnt/sandbox-cfg","writable":false}]'
+            if [ "$needs_mount_update" = 0 ]; then
+                cur_repo_loc="$(ruby -ryaml -e 'y=YAML.load_file(ARGV[0]); m=(y["mounts"]||[]).find{|x| x["mountPoint"]=="/mnt/ai-sandbox-repo"}; puts m["location"] if m' "$vm_dir/lima.yaml" 2>/dev/null || true)"
+                if [ -n "$cur_repo_loc" ]; then
+                    cur_expanded="${cur_repo_loc/#\~/$HOME}"
+                    cur_abs="$(cd -P "$cur_expanded" 2>/dev/null && pwd -P || printf '%s' "$cur_expanded")"
+                    repo_abs="$(cd -P "{{repo_dir}}" 2>/dev/null && pwd -P || printf '%s' "{{repo_dir}}")"
+                    [ "$cur_abs" = "$repo_abs" ] || needs_mount_update=1
+                fi
+            fi
+            if [ "$needs_mount_update" = 1 ]; then
+                echo "VM '$vm' mounts need updating (mount ~/.config/ai-sandbox-projects ro; mount {{repo_dir}} at /mnt/ai-sandbox-repo ro; drop /mnt/secrets)."
+                read -r -p "Apply updated mounts to VM '$vm'? This restarts the VM and stops running sandboxes. [y/N] " a
+                if [ "$a" = "y" ]; then
+                    if [ "$(limactl list "$vm" --format '{{"{{"}}.Status{{"}}"}}' 2>/dev/null || true)" = "Running" ]; then
+                        limactl stop "$vm"
+                    fi
+                    limactl edit "$vm" --set ".mounts = [{\"location\":\"~/ai-projects\",\"mountPoint\":\"/mnt/projects\",\"writable\":true},{\"location\":\"~/.config/ai-sandbox-projects\",\"mountPoint\":\"/mnt/sandbox-cfg\",\"writable\":false},{\"location\":\"{{repo_dir}}\",\"mountPoint\":\"/mnt/ai-sandbox-repo\",\"writable\":false}]"
+                else
+                    echo "WARN: continuing without updated /mnt/ai-sandbox-repo mount — re-run 'box vm-up' later to apply it" >&2
+                fi
+            fi
         fi
     fi
     set --
+    has_mounts_override=0
     if [ -f "$LIMA_ENV" ]; then
         if [ "$exists" = 1 ]; then
             echo "VM '$vm' exists — .lima.env applies at creation only (box vm-rebuild to apply)" >&2
@@ -272,6 +275,7 @@ vm-up name=vm_name:
                 case "$k" in ''|'#'*) continue ;; esac
                 [ -n "$v" ] || continue
                 k="${k#.}"
+                [ "$k" = "mounts" ] && has_mounts_override=1
                 # limactl --set takes JSON-ish values: bare numbers and
                 # bools pass through; everything else gets quoted.
                 if [ "$v" = true ] || [ "$v" = false ] || [[ "$v" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
@@ -284,6 +288,9 @@ vm-up name=vm_name:
                 set -- "$@" --set ".${k}=${v}"
             done < "$LIMA_ENV"
         fi
+    fi
+    if [ "$exists" = 0 ] && [ "$has_mounts_override" = 0 ]; then
+        set -- "$@" --set ".mounts[2].location=\"{{repo_dir}}\""
     fi
     # `limactl start NAME` starts an existing instance (no-op if running);
     # the FILE form creates one. --set is creation-only.
@@ -306,13 +313,16 @@ vm-up name=vm_name:
     just -f {{justfile()}} seed-secrets "$vm"
     just -f {{justfile()}} _gateway_sync "$vm"
     just -f {{justfile()}} _webui_sync "$vm"
+    if ! limactl shell "$vm" -- test -d /mnt/ai-sandbox-repo 2>/dev/null; then
+        echo "note: /mnt/ai-sandbox-repo (:ro) not active on VM '$vm' — re-run 'box vm-up' to apply it" >&2
+    fi
     if [ "$vm" = "{{vm_name}}" ]; then
         echo "VM '$vm' up. Next: box build && box verify"
     else
         echo "VM '$vm' up. Next: box build $vm && box verify $vm"
     fi
 
-# vm-stop [NAME] — stop the VM; nothing is deleted.
+# Stop VM (nothing deleted)
 [group('vm')]
 vm-stop name=vm_name:
     #!/bin/bash
@@ -321,7 +331,7 @@ vm-stop name=vm_name:
     [[ "$vm" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "invalid VM name '$vm'" >&2; exit 1; }
     limactl stop "$vm"
 
-# vm-shell [NAME] — interactive shell on the VM; never run agents there.
+# Interactive shell on VM (never run agents here)
 [group('vm')]
 vm-shell name=vm_name:
     #!/bin/bash
@@ -330,7 +340,7 @@ vm-shell name=vm_name:
     [[ "$vm" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "invalid VM name '$vm'" >&2; exit 1; }
     limactl shell "$vm"
 
-# vm-rebuild [NAME] — delete + recreate the VM and rebuild images.
+# Delete, recreate VM & rebuild images
 [group('vm')]
 vm-rebuild name=vm_name:
     #!/bin/bash
@@ -343,29 +353,17 @@ vm-rebuild name=vm_name:
     just -f "{{justfile()}}" vm-up "$vm"
     just -f "{{justfile()}}" build "$vm"
 
-# status [NAME] — read-only health screen: lima, kernel holds, docker/sysbox, images.
+# VM health, host-file drift sync & Time Machine check
 [group('vm')]
-status name=vm_name:
+[positional-arguments]
+status *args:
     #!/bin/bash
     set -euo pipefail
-    vm="{{name}}"
-    [[ "$vm" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "invalid VM name '$vm'" >&2; exit 1; }
-    echo "== VM '$vm' =="
-    limactl list "$vm" 2>/dev/null || echo "  (not created)"
-    if limactl list -q 2>/dev/null | grep -q "^${vm}$"; then
-        echo "-- kernel/holds --"
-        limactl shell "$vm" -- bash -lc 'uname -r; apt-mark showhold | grep ^linux | head -5'
-        echo "-- docker/sysbox --"
-        limactl shell "$vm" -- bash -lc \
-          'docker --version; dpkg -s sysbox-ce 2>/dev/null | grep ^Version; docker info 2>/dev/null | grep -i "^ *Runtimes:"'
-        echo "-- local images --"
-        limactl shell "$vm" -- bash -lc \
-          'docker images | grep -E "ai-(whiteboard|opencode|deepseek|chamber|pi)" || echo "  (none — run: box build)"'
-    fi
+    bash "{{repo_dir}}/scripts/status.sh" "{{vm_name}}" "{{repo_dir}}" "$@"
 
 # ─── images ───────────────────────────────────────────────────────────────────
 
-# build [VM] — build the five flavor images (intermediate stages untagged).
+# Build all five flavor images
 [group('images')]
 build name=vm_name:
     just -f {{justfile()}} _bake default {{name}}
@@ -382,327 +380,50 @@ _bake group name:
     [[ "$vm" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "invalid VM name '$vm'" >&2; exit 1; }
     # IMAGE_TAG flows into docker-bake.hcl via getenv() (see the hcl header)
     export IMAGE_TAG="$(date +%Y%m%d)"
-    limactl shell "$vm" -- env IMAGE_TAG="$IMAGE_TAG" bash -lc \
-      'cd "$1/images" && docker buildx bake -f docker-bake.hcl "$2"' _ "{{repo_in_vm}}" "$group"
+    limactl shell "$vm" -- env IMAGE_TAG="$IMAGE_TAG" bash -lc '
+      r="${1:-}"
+      if [ -z "$r" ]; then
+        if [ -d /mnt/ai-sandbox-repo ]; then r="/mnt/ai-sandbox-repo"; else r="/mnt/projects/ai-sandbox"; fi
+      fi
+      cd "$r/images" && exec docker buildx bake -f docker-bake.hcl "$2"
+    ' _ "{{repo_in_vm}}" "$group"
 
-# bump-agents — refresh agent CLI pins, then rebuild only their tails.
+# Refresh agent CLI pins in docker-bake.hcl
 [group('images')]
 bump-agents:
     bash "{{repo_dir}}/scripts/bump.sh" --agents
 
-# bump-all — refresh every toolchain/base pin, then `box build && box verify`.
+# Refresh all toolchain & base pins in docker-bake.hcl
 [group('images')]
 bump-all:
     bash "{{repo_dir}}/scripts/bump.sh" --all
 
-# verify [VM] — smoke-test the VM, images, sandbox semantics, and five-flavor concurrency.
+# Run VM, image, sandbox & concurrency smoke tests
 [group('images')]
 verify name=vm_name:
     #!/bin/bash
     set -euo pipefail
     vm="{{name}}"
     [[ "$vm" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "invalid VM name '$vm'" >&2; exit 1; }
-    limactl shell "$vm" -- bash "{{repo_in_vm}}/scripts/verify.sh"
+    limactl shell "$vm" -- bash -lc '
+      r="${1:-}"
+      if [ -z "$r" ]; then
+        if [ -d /mnt/ai-sandbox-repo ]; then r="/mnt/ai-sandbox-repo"; else r="/mnt/projects/ai-sandbox"; fi
+      fi
+      exec bash "${r}/scripts/verify.sh"
+    ' _ "{{repo_in_vm}}"
 
 # ─── projects / sandboxes ─────────────────────────────────────────────────────
 
-# ls [VM] — tree of ~/ai-projects: projects, used flavors, live sandboxes, web UI URLs, relays, shared files.
+# List projects, flavors, posture & live states
 [group('projects')]
-ls vm=vm_name:
+[positional-arguments]
+ls *args:
     #!/bin/bash
     set -euo pipefail
-    vm="{{vm}}"
-    [[ "$vm" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "invalid VM name '$vm'" >&2; exit 1; }
-    root="$HOME/ai-projects"
-    dirs=""
-    if [ -d "$root" ]; then
-        dirs="$(find -L "$root" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | LC_ALL=C sort)"
-    fi
+    bash "{{repo_dir}}/scripts/ls.sh" "{{vm_name}}" "{{webui_port}}" "{{repo_dir}}" "$@"
 
-    # ANSI color/links only on a TTY, and NO_COLOR always wins.
-    color=0
-    if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then color=1; fi
-    if [ "$color" = 1 ]; then
-        bold=$'\033[1m'; dc=$'\033[2m'; rc=$'\033[0m'
-        gc=$'\033[32m'; yc=$'\033[33m'; cc=$'\033[36m'
-    else
-        bold=""; dc=""; rc=""; gc=""; yc=""; cc=""
-    fi
-
-    # Relays wrap at the value column (col 20). Five pairs still fit at
-    # 80 columns; only longer lists spill onto a hanging-indent line.
-    cols="${COLUMNS:-}"
-    if [ -t 1 ]; then
-        tc="$(tput cols 2>/dev/null || true)"
-        if [ -n "$tc" ]; then cols="$tc"; fi
-    fi
-    case "$cols" in ''|*[!0-9]*) cols=80 ;; esac
-    if [ "$cols" -lt 30 ]; then cols=30; fi
-
-    note_row() { # <cbar> <message> <command> — command lands in the action column
-        local cbar="$1" msg="$2" cmd="$3" pad
-        pad=$(( 29 - ${#msg} ))
-        if [ "$pad" -lt 1 ]; then pad=1; fi
-        printf '%s%s%s%s\n' "${dc}${cbar}${rc}" "${dc}${msg}${rc}" "$(printf '%*s' "$pad" '')" "$cmd"
-    }
-
-    if [ -z "$dirs" ]; then
-        echo "~/ai-projects — 0 projects"
-        echo
-        msg="no projects yet"
-        pad=$(( 30 - ${#msg} ))
-        if [ "$pad" -lt 1 ]; then pad=1; fi
-        printf '  %s%s%s\n' "${dc}${msg}${rc}" "$(printf '%*s' "$pad" '')" "box new my-project"
-        exit 0
-    fi
-
-    # One VM roundtrip: running container names + volume names. A flavor
-    # counts as USED when its inner-docker-data volume exists — both
-    # `just shell` and `just up` create it, `clean` keeps it, only
-    # `purge` removes it. Live mode comes from the container name:
-    # <flavor>-agent-1 = up; <flavor>-agent-run-<hash> = one-off shell.
-    vm_ok=0; vm_out=""
-    if vm_out="$(limactl shell "$vm" -- bash -lc '
-        echo "==ps=="
-        docker ps | tail -n +2 | awk "{print \$NF}"
-        echo "==vol=="
-        docker volume ls -q
-        echo "==relay=="
-        docker ps --filter label=ai-sandbox.relay --format "{{"{{"}}.Names{{"}}"}} {{"{{"}}.Label \"ai-sandbox.target\"{{"}}"}}"
-      ' 2>/dev/null)"; then vm_ok=1; fi
-    running=""; volumes=""; relaymap=""
-    if [ "$vm_ok" = 1 ]; then
-        running="$(printf '%s\n' "$vm_out" | sed -n '/^==ps==$/,/^==vol==$/p' | sed '1d;$d')"
-        volumes="$(printf '%s\n' "$vm_out" | sed -n '/^==vol==$/,/^==relay==$/p' | sed '1d;$d')"
-        relaymap="$(printf '%s\n' "$vm_out" | sed -n '/^==relay==$/,$p' | sed '1d')"
-    fi
-    have() { printf '%s\n' "$1" | grep -qxF -- "$2" 2>/dev/null; }
-    state_for() { # <flavor-name> — sets state/glyph/scolor/hint
-        state="stopped"; glyph="○"; scolor="$dc"; hint="box up $1"
-        if printf '%s\n' "$running" | grep -qxF -- "$1-agent-1" 2>/dev/null; then
-            state="up"; glyph="●"; scolor="$gc"; hint="box attach $1"
-        elif printf '%s\n' "$running" | grep -qE -- "^$1-agent-run-" 2>/dev/null; then
-            state="shell"; glyph="◐"; scolor="$yc"; hint="one-off session"
-        fi
-    }
-
-    # Count visible states for the title summary (only when the VM answered).
-    n_up=0; n_shell=0; n_stopped=0
-    if [ "$vm_ok" = 1 ]; then
-        while IFS= read -r d; do
-            pname="${d##*/}"
-            [ -f "{{cfg_root}}/$pname/.sandbox.env" ] || continue
-            for f in "" "-dsh" "-ch" "-pi" "-clean"; do
-                fname="${pname}${f}"
-                if have "$volumes" "${fname}_inner-docker-data"; then
-                    state_for "$fname"
-                    case "$state" in
-                        up)    n_up=$(( n_up + 1 )) ;;
-                        shell) n_shell=$(( n_shell + 1 )) ;;
-                        *)     n_stopped=$(( n_stopped + 1 )) ;;
-                    esac
-                fi
-            done
-        done < <(printf '%s\n' "$dirs")
-    fi
-    summary=""
-    if [ "$vm_ok" = 1 ] && [ $(( n_up + n_shell + n_stopped )) -gt 0 ]; then
-        if [ $(( n_up + n_shell )) -gt 0 ]; then
-            summary=" (${gc}${n_up} up${rc}"
-            if [ "$n_shell" -gt 0 ]; then summary="${summary}${dc},${rc} ${yc}${n_shell} shell${rc}"; fi
-            summary="${summary}${dc})${rc}"
-        else
-            summary=" ${dc}(${n_stopped} stopped)${rc}"
-        fi
-    fi
-
-    n="$(printf '%s\n' "$dirs" | wc -l | tr -d ' ')"
-    echo "~/ai-projects — ${n} project$( [ "$n" = 1 ] || echo s )${summary}"
-    if [ "$vm_ok" != 1 ]; then
-        vm_hint="box vm-up"
-        if [ "$vm" != "{{vm_name}}" ]; then vm_hint="box vm-up $vm"; fi
-        printf '%s\n' "${yc}! VM '$vm' is not running — flavors/states hidden (start: ${vm_hint})${rc}"
-    fi
-    echo
-
-    # Layout (visible columns): flavor rows start with 6 columns of tree,
-    # label 10 + 3 gap + "glyph state" 9 (state padded to 7) + 4 gap, so
-    # every action begins at column 33. Endpoint rows are children of
-    # their flavor row: 9 columns of guide, 6-wide label + 4 gap, so
-    # values begin at column 20. The action is the last column, so long
-    # names/commands never disturb the alignment of anything else.
-    indent15="$(printf '%*s' 15 '')"
-    saw_relays=0
-    saw_shared=0
-    last="$(printf '%s\n' "$dirs" | tail -1)"
-    while IFS= read -r d; do
-        name="${d##*/}"
-        cfg_file="{{cfg_root}}/$name/.sandbox.env"
-        if [ "$d" = "$last" ]; then g1="└─"; cbar="   "; else g1="├─"; cbar="│  "; fi
-        mark=""
-        [ "$d" = "{{repo_dir}}" ] && mark="  ${dc}(this repo)${rc}"
-        printf '%s %s%s\n' "${dc}${g1}${rc}" "${bold}${name}${rc}" "$mark"
-        if [ ! -f "$cfg_file" ]; then
-            if [ -f "$d/.sandbox.env" ]; then
-                note_row "$cbar" "legacy config" "box new ${name}"
-            else
-                note_row "$cbar" "no config" "box new ${name}"
-            fi
-            continue
-        fi
-        if [ "$vm_ok" != 1 ]; then continue; fi
-
-        # Check shared host files/dirs staged under ~/.config/ai-sandbox-projects/<name>/shared/
-        shared_dir="{{cfg_root}}/$name/shared"
-        shared_items=""
-        if [ -d "$shared_dir" ]; then
-            shared_items="$(find "$shared_dir" -mindepth 1 -maxdepth 1 ! -name '.*' 2>/dev/null | LC_ALL=C sort | while IFS= read -r sp; do
-                [ -n "$sp" ] || continue
-                sb="${sp##*/}"
-                if [ -d "$sp" ]; then printf '%s/\n' "$sb"; else printf '%s\n' "$sb"; fi
-            done | tr '\n' ' ' | sed 's/ *$//' || true)"
-        fi
-
-        used=0
-        for f in "" "-dsh" "-ch" "-pi" "-clean"; do
-            case "$f" in
-                "")       label="opencode" ;;
-                "-dsh")   label="dsh" ;;
-                "-ch")    label="ch" ;;
-                "-pi")    label="pi" ;;
-                *)        label="clean" ;;
-            esac
-            fname="${name}${f}"
-            if ! have "$volumes" "${fname}_inner-docker-data"; then continue; fi
-            used=1
-
-            # More flavors after this one in the project (or a project-level shared row)?
-            later=""
-            case "$f" in
-                "")       for g in -dsh -ch -pi -clean; do if have "$volumes" "${name}${g}_inner-docker-data"; then later=1; fi; done ;;
-                "-dsh")   for g in -ch -pi -clean; do if have "$volumes" "${name}${g}_inner-docker-data"; then later=1; fi; done ;;
-                "-ch")    for g in -pi -clean; do if have "$volumes" "${name}${g}_inner-docker-data"; then later=1; fi; done ;;
-                "-pi")    if have "$volumes" "${name}-clean_inner-docker-data"; then later=1; fi ;;
-            esac
-            if [ -n "$shared_items" ]; then later=1; fi
-            if [ -n "$later" ]; then cg="├─"; vbar="│"; else cg="└─"; vbar=" "; fi
-
-            # State colors the whole status, not just the glyph.
-            state_for "$fname"
-            state_pad="$(printf '%-7s' "$state")"
-            status="${scolor}${glyph} ${state_pad}${rc}"
-            printf '%s %-10s   %s    %s\n' "${dc}${cbar}${cg}${rc}" "$label" "$status" "$hint"
-
-            # The web flavors show their Caddy FQDN URL in every state —
-            # `just ls` is where you look up where to point the browser.
-            weburl=""
-            case "$f" in
-                -dsh|-ch)
-                    weburl="http://${fname}.localhost:{{webui_port}}"
-                    ;;
-            esac
-            relays="$(printf '%s\n' "$relaymap" | awk -v p="${fname}-expose-" '
-                index($1, p) == 1 {
-                    h = $1; sub(".*-expose-", "", h)
-                    t = $2; sub("^agent:", "", t)
-                    if (t == "") t = h
-                    printf "%s:%s\n", h, t
-                }' 2>/dev/null | sort -n | tr '\n' ' ' | sed 's/ *$//' || true)"
-
-            if [ -n "$weburl" ] || [ -n "$relays" ]; then
-                if [ -n "$weburl" ]; then
-                    if [ -n "$relays" ]; then wconn="├─"; else wconn="└─"; fi
-                    if [ "$color" = 1 ]; then
-                        if [ "$state" = "up" ]; then
-                            osc_open=$'\033]8;;'"${weburl}"$'\033\\'
-                            osc_close=$'\033]8;;\033\\'
-                            url_style="${cc}${osc_open}${weburl}${osc_close}${rc}"
-                        else
-                            # `just shell` uses compose run, which does not
-                            # publish service ports; only up is a live URL.
-                            url_style="${dc}${weburl}${rc}"
-                        fi
-                    else
-                        url_style="$weburl"
-                    fi
-                    printf '%s  %s %s    %s\n' \
-                        "${dc}${cbar}${vbar}${rc}" "${dc}${wconn}${rc}" "${dc}web UI${rc}" "$url_style"
-                fi
-                if [ -n "$relays" ]; then
-                    rprefix="${dc}${cbar}${vbar}${rc}  ${dc}└─${rc} ${dc}relays${rc}    "
-                    rcont="${dc}${cbar}${vbar}${rc}${indent15}"
-                    max=$(( cols - 19 ))
-                    rline=""
-                    for tok in $relays; do
-                        if [ -z "$rline" ]; then
-                            rline="$tok"
-                        elif [ $(( ${#rline} + 2 + ${#tok} )) -le "$max" ]; then
-                            rline="${rline}  ${tok}"
-                        else
-                            printf '%s%s\n' "$rprefix" "$rline"
-                            rprefix="$rcont"
-                            rline="$tok"
-                        fi
-                    done
-                    if [ -n "$rline" ]; then printf '%s%s\n' "$rprefix" "$rline"; fi
-                    saw_relays=1
-                fi
-            fi
-        done
-        if [ "$used" = 0 ]; then
-            if [ -n "$shared_items" ]; then
-                printf '%s%s%s   %s\n' "${dc}${cbar}├─${rc}" "${dc}no sandboxes yet${rc}" "$(printf '%*s' 13 '')" "box up ${name}"
-            else
-                note_row "$cbar" "no sandboxes yet" "box up ${name}"
-            fi
-        fi
-        if [ -n "$shared_items" ]; then
-            sprefix="${dc}${cbar}└─${rc} ${dc}shared${rc}    "
-            scont="${dc}${cbar}${rc}            "
-            max=$(( cols - 13 ))
-            sline=""
-            for tok in $shared_items; do
-                if [ -z "$sline" ]; then
-                    sline="$tok"
-                elif [ $(( ${#sline} + 2 + ${#tok} )) -le "$max" ]; then
-                    sline="${sline}  ${tok}"
-                else
-                    printf '%s%s\n' "$sprefix" "$sline"
-                    sprefix="$scont"
-                    sline="$tok"
-                fi
-            done
-            if [ -n "$sline" ]; then printf '%s%s\n' "$sprefix" "$sline"; fi
-            saw_shared=1
-        fi
-    done < <(printf '%s\n' "$dirs")
-
-    if [ "$vm_ok" = 1 ]; then
-        echo
-        printf '%s\n' "${gc}● up${rc}   ${yc}◐ one-off shell${rc}   ${dc}○ stopped (volumes kept)${rc}"
-        if [ "$saw_relays" = 1 ]; then
-            printf '%s\n' "${dc}relays = Mac → sandbox${rc}"
-        fi
-        if [ "$saw_shared" = 1 ]; then
-            printf '%s\n' "${dc}shared = Mac → /mnt/shared-ro (ro)${rc}"
-        fi
-    fi
-
-    # Flag orphaned config dirs under ~/.config/ai-sandbox-projects/ whose
-    # ~/ai-projects/<name> directory no longer exists.
-    stale_cfgs=""
-    if [ -d "{{cfg_root}}" ]; then
-        while IFS= read -r cd_path; do
-            cname="${cd_path##*/}"
-            [ -d "$root/$cname" ] || stale_cfgs="${stale_cfgs:+${stale_cfgs}, }${cname}"
-        done < <(find "{{cfg_root}}" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | LC_ALL=C sort)
-    fi
-    if [ -n "$stale_cfgs" ]; then
-        echo
-        printf '%s\n' "${dc}stale config (no project dir): ${stale_cfgs} — rm -rf ~/.config/ai-sandbox-projects/<name>${rc}"
-    fi
-
-# new NAME — scaffold ~/ai-projects/NAME and ~/.config/ai-sandbox-projects/NAME.
+# Scaffold project dir & ~/.config/ai-sandbox-projects
 [group('projects')]
 new name:
     #!/bin/bash
@@ -717,6 +438,7 @@ new name:
             echo "project name '$p' ends in the reserved -$suffix flavor suffix — create the bare dir: box new ${p%-$suffix}, then: box up $p" >&2
             exit 1 ;;
     esac
+    just -f {{justfile()}} _guard_live_repo "$p"
     d="$HOME/ai-projects/$p"
     cfg="{{cfg_root}}/$p"
     mkdir -p "$d"
@@ -766,14 +488,14 @@ new name:
 
 # Long agent sessions: `just up` + `just attach` + tmux inside.
 
-# shell NAME[-dsh|-ch|-pi|-clean] [VM] — one-off session; refused if any container of that flavor is running.
+# One-off ephemeral sandbox session
 [group('projects')]
-shell name vm=vm_name:
+shell name="" vm=vm_name:
     #!/bin/bash
     set -euo pipefail
-    p="{{name}}"
+    export BOX_CALLER_PWD="${BOX_CALLER_PWD:-{{invocation_directory()}}}"
+    p="$(bash "{{repo_dir}}/scripts/resolve-project.sh" --allow-flavor --repo-dir "{{repo_dir}}" "{{name}}")"
     vm="{{vm}}"
-    [[ "$p" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || { echo "invalid project name '$p'" >&2; exit 1; }
     [[ "$vm" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "invalid VM name '$vm'" >&2; exit 1; }
     running="$(just -f {{justfile()}} running_containers "$vm" "$p")"
     if [ -n "$running" ]; then
@@ -793,6 +515,7 @@ shell name vm=vm_name:
       *-clean) base="${p%-clean}" ;;
       *)       base="$p" ;;
     esac
+    just -f {{justfile()}} _guard_live_repo "$base"
     just -f {{justfile()}} _snapshot "$base"
     just -f {{justfile()}} _gateway_sync "$vm"
     just -f {{justfile()}} compose "$vm" "$p" run --rm agent
@@ -807,14 +530,14 @@ shell name vm=vm_name:
 # the store — its container shares the up sandbox's inner-docker-data, and
 # two inner dockerds corrupt it.
 
-# up NAME[-dsh|-ch|-pi|-clean] [VM] — sandbox runs in the background; live context survives across days.
+# Start persistent background sandbox
 [group('projects')]
-up name vm=vm_name:
+up name="" vm=vm_name:
     #!/bin/bash
     set -euo pipefail
-    p="{{name}}"
+    export BOX_CALLER_PWD="${BOX_CALLER_PWD:-{{invocation_directory()}}}"
+    p="$(bash "{{repo_dir}}/scripts/resolve-project.sh" --allow-flavor --repo-dir "{{repo_dir}}" "{{name}}")"
     vm="{{vm}}"
-    [[ "$p" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || { echo "invalid project name '$p'" >&2; exit 1; }
     [[ "$vm" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "invalid VM name '$vm'" >&2; exit 1; }
     running="$(just -f {{justfile()}} running_containers "$vm" "$p")"
     strays="$(printf '%s' "$running" | grep -vx "$p-agent-1" || true)"
@@ -824,14 +547,15 @@ up name vm=vm_name:
         echo "remove it before starting the up sandbox: limactl shell $vm -- docker rm -f <name>" >&2
         exit 1
     fi
+    case "$p" in
+      *-dsh)   base="${p%-dsh}" ;;
+      *-ch)    base="${p%-ch}" ;;
+      *-pi)    base="${p%-pi}" ;;
+      *-clean) base="${p%-clean}" ;;
+      *)       base="$p" ;;
+    esac
+    just -f {{justfile()}} _guard_live_repo "$base"
     if ! printf '%s\n' "$running" | grep -qxF -- "$p-agent-1"; then
-        case "$p" in
-          *-dsh)   base="${p%-dsh}" ;;
-          *-ch)    base="${p%-ch}" ;;
-          *-pi)    base="${p%-pi}" ;;
-          *-clean) base="${p%-clean}" ;;
-          *)       base="$p" ;;
-        esac
         just -f {{justfile()}} _snapshot "$base"
     fi
     just -f {{justfile()}} _gateway_sync "$vm"
@@ -849,14 +573,14 @@ up name vm=vm_name:
         ;;
     esac
 
-# attach NAME[-dsh|-ch|-pi|-clean] [VM] — shell into a running sandbox; exit stops nothing.
+# Shell into running sandbox (exit stops nothing)
 [group('projects')]
-attach name vm=vm_name:
+attach name="" vm=vm_name:
     #!/bin/bash
     set -euo pipefail
-    p="{{name}}"
+    export BOX_CALLER_PWD="${BOX_CALLER_PWD:-{{invocation_directory()}}}"
+    p="$(bash "{{repo_dir}}/scripts/resolve-project.sh" --allow-flavor --repo-dir "{{repo_dir}}" "{{name}}")"
     vm="{{vm}}"
-    [[ "$p" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || { echo "invalid project name '$p'" >&2; exit 1; }
     [[ "$vm" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "invalid VM name '$vm'" >&2; exit 1; }
     just -f {{justfile()}} compose "$vm" "$p" exec agent bash
 
@@ -866,32 +590,45 @@ attach name vm=vm_name:
 # raw TUI escape stream — it floods your terminal and can wedge the
 # keyboard protocol (docs/FAQ.md).
 
-# logs NAME[-dsh|-ch|-pi|-clean] [VM] [-f] — print a running sandbox's log; -f follows.
+# Print or follow running sandbox logs
 [group('projects')]
-logs name first="" second="":
+logs name="" first="" second="":
     #!/bin/bash
     set -euo pipefail
-    p="{{name}}"
-    [[ "$p" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || { echo "invalid project name '$p'" >&2; exit 1; }
+    export BOX_CALLER_PWD="${BOX_CALLER_PWD:-{{invocation_directory()}}}"
+    raw_name="{{name}}"
+    raw_first="{{first}}"
+    raw_second="{{second}}"
     # `first`/`second` carry [VM] and [-f] in either order (just has no flags).
     vm="{{vm_name}}"
     follow=""
-    case "{{first}}" in
-        "")
-            ;;
-        -f|--follow)
-            follow="{{first}}"
-            if [ -n "{{second}}" ]; then vm="{{second}}"; fi
-            ;;
-        -*)
-            echo "unknown flag '{{first}}' — want -f (or --follow) to stream, or nothing to print and exit" >&2
+    if [ "$raw_name" = "-f" ] || [ "$raw_name" = "--follow" ]; then
+        p="$(bash "{{repo_dir}}/scripts/resolve-project.sh" --allow-flavor --repo-dir "{{repo_dir}}")"
+        follow="$raw_name"
+        if [ -n "$raw_first" ]; then vm="$raw_first"; fi
+        if [ -n "$raw_second" ]; then
+            echo "unexpected argument '$raw_second' after VM '$raw_first'" >&2
             exit 1
-            ;;
-        *)
-            vm="{{first}}"
-            follow="{{second}}"
-            ;;
-    esac
+        fi
+    else
+        p="$(bash "{{repo_dir}}/scripts/resolve-project.sh" --allow-flavor --repo-dir "{{repo_dir}}" "$raw_name")"
+        case "$raw_first" in
+            "")
+                ;;
+            -f|--follow)
+                follow="$raw_first"
+                if [ -n "$raw_second" ]; then vm="$raw_second"; fi
+                ;;
+            -*)
+                echo "unknown flag '$raw_first' — want -f (or --follow) to stream, or nothing to print and exit" >&2
+                exit 1
+                ;;
+            *)
+                vm="$raw_first"
+                follow="$raw_second"
+                ;;
+        esac
+    fi
     [[ "$vm" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "invalid VM name '$vm'" >&2; exit 1; }
     case "$follow" in
         ""|-f|--follow) ;;
@@ -908,14 +645,23 @@ logs name first="" second="":
     # comment there.
     just -f {{justfile()}} compose "$vm" "$p" logs --tail 100 $follow agent
 
-# clean NAME[-dsh|-ch|-pi|-clean] [VM] — compose down for this flavor (containers, network, relays); volumes kept.
+# Open -dsh/-ch Web UI in macOS browser
 [group('projects')]
-clean name vm=vm_name:
+[positional-arguments]
+open *args:
     #!/bin/bash
     set -euo pipefail
-    p="{{name}}"
+    export BOX_CALLER_PWD="${BOX_CALLER_PWD:-{{invocation_directory()}}}"
+    bash "{{repo_dir}}/scripts/open.sh" "{{vm_name}}" "{{webui_port}}" "{{repo_dir}}" "$@"
+
+# Stop sandbox & relays (keep volumes)
+[group('projects')]
+clean name="" vm=vm_name:
+    #!/bin/bash
+    set -euo pipefail
+    export BOX_CALLER_PWD="${BOX_CALLER_PWD:-{{invocation_directory()}}}"
+    p="$(bash "{{repo_dir}}/scripts/resolve-project.sh" --allow-flavor --repo-dir "{{repo_dir}}" "{{name}}")"
     vm="{{vm}}"
-    [[ "$p" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || { echo "invalid project name '$p'" >&2; exit 1; }
     [[ "$vm" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "invalid VM name '$vm'" >&2; exit 1; }
     just -f {{justfile()}} sweep_relays "$vm" "$p"
     just -f {{justfile()}} compose "$vm" "$p" down
@@ -933,14 +679,14 @@ clean name vm=vm_name:
         echo "note: shared files remain in /mnt/shared-ro for '$base' — clear with: box unshare $base"
     fi
 
-# purge NAME[-dsh|-ch|-pi|-clean] [VM] — tier-2 reset for this flavor: wipe its volumes; prompts y/N.
+# Wipe flavor volumes (prompts y/N)
 [group('projects')]
-purge name vm=vm_name:
+purge name="" vm=vm_name:
     #!/bin/bash
     set -euo pipefail
-    p="{{name}}"
+    export BOX_CALLER_PWD="${BOX_CALLER_PWD:-{{invocation_directory()}}}"
+    p="$(bash "{{repo_dir}}/scripts/resolve-project.sh" --allow-flavor --repo-dir "{{repo_dir}}" "{{name}}")"
     vm="{{vm}}"
-    [[ "$p" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || { echo "invalid project name '$p'" >&2; exit 1; }
     [[ "$vm" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "invalid VM name '$vm'" >&2; exit 1; }
     read -r -p "wipe volumes for '$p' (inner images, caches, agent state)? [y/N] " a
     [ "$a" = "y" ] || exit 0
@@ -960,67 +706,23 @@ purge name vm=vm_name:
         echo "note: shared files remain in /mnt/shared-ro for '$base' — clear with: box unshare $base"
     fi
 
-# rollback NAME [TIMESTAMP] [VM] — list APFS snapshots or restore ~/ai-projects/NAME to TIMESTAMP.
+# Take manual APFS CoW checkpoint
 [group('projects')]
-rollback name ts="" vm=vm_name:
+[positional-arguments]
+snapshot *args:
     #!/bin/bash
     set -euo pipefail
-    p="{{name}}"
-    ts="{{ts}}"
-    vm="{{vm}}"
-    [[ "$p" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || { echo "invalid project name '$p'" >&2; exit 1; }
-    [[ "$vm" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "invalid VM name '$vm'" >&2; exit 1; }
-    case "$p" in
-      *-dsh)   base="${p%-dsh}" ;;
-      *-ch)    base="${p%-ch}" ;;
-      *-pi)    base="${p%-pi}" ;;
-      *-clean) base="${p%-clean}" ;;
-      *)       base="$p" ;;
-    esac
-    [[ "$base" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || { echo "invalid project name '$base'" >&2; exit 1; }
-    d="$HOME/ai-projects/$base"
-    snap_root="$HOME/.ai-snapshots/$base"
-    if [ -z "$ts" ]; then
-        echo "== snapshots for '$base' (~/.ai-snapshots/$base) =="
-        snaps="$(ls -1 "$snap_root" 2>/dev/null | grep -E '^[0-9]{8}-[0-9]{6}$' | sort -r || true)"
-        if [ -z "$snaps" ]; then
-            echo "  (none yet — taken automatically before box up / box shell)"
-            exit 0
-        fi
-        printf '  %s\n' $snaps
-        echo
-        echo "restore with:  box rollback $base <timestamp>"
-        exit 0
-    fi
-    [[ "$ts" =~ ^[0-9]{8}-[0-9]{6}$ ]] || { echo "invalid snapshot timestamp '$ts' (expected YYYYMMDD-HHMMSS)" >&2; exit 1; }
-    [ -d "$snap_root/$ts" ] || { echo "snapshot not found: $snap_root/$ts" >&2; exit 1; }
-    if [ "$(limactl list "$vm" --format '{{"{{"}}.Status{{"}}"}}' 2>/dev/null || true)" = "Running" ]; then
-        active="$(limactl shell "$vm" -- bash -lc '
-          b="$1"
-          for s in "" "-dsh" "-ch" "-pi" "-clean"; do
-            docker ps --filter "label=com.docker.compose.project=${b}${s}" --filter status=running --format "{{"{{"}}.Names{{"}}"}}"
-          done
-        ' _ "$base" 2>/dev/null || true)"
-        if [ -n "$active" ]; then
-            echo "refusing rollback: running sandbox container(s) for '$base':" >&2
-            printf '  %s\n' "$active" >&2
-            echo "stop them first (e.g. box clean $base)" >&2
-            exit 1
-        fi
-    fi
-    read -r -p "restore ~/ai-projects/$base to snapshot $ts (current dir moved to pre-rollback backup)? [y/N] " a
-    [ "$a" = "y" ] || exit 0
-    pre="pre-rollback-$(date +%Y%m%d-%H%M%S)"
-    if [ -d "$d" ]; then
-        mv "$d" "$snap_root/$pre"
-    fi
-    cp -cR "$snap_root/$ts" "$d"
-    (ls -1 "$snap_root" 2>/dev/null | grep -E '^pre-rollback-[0-9]{8}-[0-9]{6}$' | sort -r | tail -n +4 || true) \
-      | while IFS= read -r old; do
-          [ -n "$old" ] && rm -rf "$snap_root/$old"
-        done
-    echo "restored ~/ai-projects/$base from $ts"
-    [ -d "$snap_root/$pre" ] && echo "previous state saved at ~/.ai-snapshots/$base/$pre"
+    export BOX_CALLER_PWD="${BOX_CALLER_PWD:-{{invocation_directory()}}}"
+    bash "{{repo_dir}}/scripts/snapshot.sh" "$@"
+
+# List, --diff, --path restore, or full restore snapshots
+[group('projects')]
+[positional-arguments]
+rollback *args:
+    #!/bin/bash
+    set -euo pipefail
+    export BOX_CALLER_PWD="${BOX_CALLER_PWD:-{{invocation_directory()}}}"
+    bash "{{repo_dir}}/scripts/rollback.sh" "{{vm_name}}" "{{repo_dir}}" "$@"
 
 # activate [VM] — the whole idle-morning ritual as one command: `new` a
 # burner sandbox, run the dad-joke curl inside it (scripts/go-keepalive.sh
@@ -1030,7 +732,7 @@ rollback name ts="" vm=vm_name:
 # burner name `go-keepalive` is owned by this recipe — a run killed
 # midway is healed by the next one; never put real work there.
 
-# activate [VM] — keepalive ping for the OpenCode Go 5h rolling window.
+# Keepalive ping for OpenCode Go 5h window
 [group('projects')]
 activate vm=vm_name:
     #!/bin/bash
@@ -1038,55 +740,43 @@ activate vm=vm_name:
     vm="{{vm}}"
     [[ "$vm" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "invalid VM name '$vm'" >&2; exit 1; }
     name="go-keepalive"
-    d="$HOME/ai-projects/$name"   # the burner dir — ../go-keepalive when
-                                  # the repo sits at ~/ai-projects/ai-sandbox
-    # 1. just new — scaffold the burner (idempotent: writes .sandbox.env
-    #    only once; an existing checkout is left alone).
+    d="$HOME/ai-projects/$name"
+    # 1. Scaffold burner, 2. run TTY-less curl inside sandbox, 3. purge & sweep.
     just -f {{justfile()}} new "$name"
-    # 2. just shell, minus the keyboard: the one-liner rides the project
-    #    mount (the file cp'd below is /workspace/go-keepalive.sh inside
-    #    the sandbox); `run --rm` = the shell recipe's fresh-container,
-    #    removed-at-exit semantics; -T = nothing needs a TTY. A failed
-    #    ping must still reach the cleanup below, so capture, don't abort.
     cp "{{repo_dir}}/scripts/go-keepalive.sh" "$d/go-keepalive.sh"
     rc=0
     just -f {{justfile()}} compose "$vm" "$name" run --rm -T agent bash /workspace/go-keepalive.sh || rc=$?
-    # 3. exit the shell (implicit: the script ends, --rm reaps the
-    #    container), then the purge half: `down -v` = just purge minus the
-    #    y/N prompt (this project is seconds old), and rm -rf the burner
-    #    dir. Unconditional — a failed or killed run leaves nothing
-    #    behind, and the fixed name self-heals any residue it finds.
     just -f {{justfile()}} compose "$vm" "$name" down -v || true
     rm -rf "$d" "{{cfg_root}}/$name"
     just -f {{justfile()}} _gateway_sync "$vm"
     [ "$rc" -eq 0 ] || { echo "activation failed (hints above); burner '$name' swept anyway" >&2; exit "$rc"; }
     echo "opencode go window activated on '$vm' — burner '$name' swept."
 
-# ─── reach sandbox ports from the Mac (opt-in window / ad-hoc relay) ──────────
-# Two paths, mirroring the ecosystems' own split:
-#   declarative: SANDBOX_PORTS=1 + a PORT_BASE window in .sandbox.env —
-#                published on every `just up`, identity mapping
-#                (sandbox port N → Mac localhost:N).
-#   imperative:  just expose — one port, one command, ephemeral relay.
-#   just expose test 3000             Mac localhost:3000 → test :3000
-#   just expose test-dsh 3001:3000    Mac localhost:3001 → test-dsh :3000
-#   just expose test                  discovery: listeners + relay status
+# ─── port relays (opt-in window in .sandbox.env vs ad-hoc `box expose`) ─────
+# Relays attach to the project's compose network targeting `agent` (DNS absorbs
+# container recreates) and work on both `up` and live `shell` sessions.
 
-# The relay joins the project's compose network and targets the compose
-# service name (`agent`), so a sandbox recreate (new IP) is absorbed
-# automatically via DNS — no re-expose needed. Works for up'd sandboxes
-# AND live `just shell` sessions. Conflict on a taken VM port → the
-# error suggests another Mac-side number.
-
-# expose NAME[-dsh|-ch|-pi|-clean] [HOST[:CONTAINER]] [VM] — forward one sandbox port to macOS localhost.
+# Forward sandbox port to Mac localhost
 [group('projects')]
-expose name spec="" vm=vm_name:
+expose name="" spec="" vm=vm_name:
     #!/bin/bash
     set -euo pipefail
-    p="{{name}}"
-    spec="{{spec}}"
+    export BOX_CALLER_PWD="${BOX_CALLER_PWD:-{{invocation_directory()}}}"
+    raw_name="{{name}}"
+    raw_spec="{{spec}}"
     vm="{{vm}}"
-    [[ "$p" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || { echo "invalid project name '$p'" >&2; exit 1; }
+    if printf '%s' "$raw_name" | grep -qE '^[0-9]+(:[0-9]+)?$'; then
+        if [ -n "$raw_spec" ]; then
+            [ "$vm" = "{{vm_name}}" ] \
+              || { echo "unexpected argument '$vm' after VM '$raw_spec'" >&2; exit 1; }
+            vm="$raw_spec"
+        fi
+        spec="$raw_name"
+        p="$(bash "{{repo_dir}}/scripts/resolve-project.sh" --allow-flavor --repo-dir "{{repo_dir}}")"
+    else
+        spec="$raw_spec"
+        p="$(bash "{{repo_dir}}/scripts/resolve-project.sh" --allow-flavor --repo-dir "{{repo_dir}}" "$raw_name")"
+    fi
     # With no port spec, the first optional slot is the VM name.
     case "$spec" in
         "") ;;
@@ -1161,18 +851,14 @@ expose name spec="" vm=vm_name:
       echo "exposed: Mac localhost:$host → $p:$target"
     ' _ "$p" "$spec"
 
-# `just unexpose --all [VM]` takes the VM in the optional slot.
-# No y/N on --all: relays carry no data (re-running `expose` restores).
-# Three widening scopes:
-#   just unexpose test 3001     the :3001 claim
-#   just unexpose test          every relay of that flavor
-#   just unexpose --all         every relay on the VM ("start clean")
+# Scopes: `box unexpose <p> 3001` | `box unexpose <p>` | `box unexpose --all [VM]`.
 
-# unexpose NAME[-dsh|-ch|-pi|-clean] [HOST[:CONTAINER]] [VM] — release relays; `--all` = every relay on the VM.
+# Release sandbox port relays (--all = every relay)
 [group('projects')]
-unexpose name spec="" vm=vm_name:
+unexpose name="" spec="" vm=vm_name:
     #!/bin/bash
     set -euo pipefail
+    export BOX_CALLER_PWD="${BOX_CALLER_PWD:-{{invocation_directory()}}}"
     p="{{name}}"
     spec="{{spec}}"
     vm="{{vm}}"
@@ -1199,7 +885,17 @@ unexpose name spec="" vm=vm_name:
         '
         exit 0
     fi
-    [[ "$p" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || { echo "invalid project name '$p'" >&2; exit 1; }
+    if printf '%s' "$p" | grep -qE '^[0-9]+(:[0-9]+)?$'; then
+        if [ -n "$spec" ]; then
+            [ "$vm" = "{{vm_name}}" ] \
+              || { echo "unexpected argument '$vm' after VM '$spec'" >&2; exit 1; }
+            vm="$spec"
+        fi
+        spec="$p"
+        p="$(bash "{{repo_dir}}/scripts/resolve-project.sh" --allow-flavor --repo-dir "{{repo_dir}}")"
+    else
+        p="$(bash "{{repo_dir}}/scripts/resolve-project.sh" --allow-flavor --repo-dir "{{repo_dir}}" "$p")"
+    fi
     # With no port spec, the first optional slot is the VM name.
     case "$spec" in
         "") ;;
@@ -1241,7 +937,7 @@ unexpose name spec="" vm=vm_name:
         ' _ "$p" "$key"
     fi
 
-# share NAME [-r] [PATH] — share a host file or directory read-only into /mnt/shared-ro (no PATH = list).
+# Share file, -r dir, or --clip image ro into /mnt/shared-ro
 [group('projects')]
 [positional-arguments]
 share *args:
@@ -1250,37 +946,27 @@ share *args:
     export BOX_CALLER_PWD="${BOX_CALLER_PWD:-{{invocation_directory()}}}"
     bash "{{repo_dir}}/scripts/share.sh" "$@"
 
-# unshare NAME [ITEM] | --all — remove ephemerally shared host files from /mnt/shared-ro.
+# Remove shared files or --clip drops from /mnt/shared-ro
 [group('projects')]
 [positional-arguments]
 unshare *args:
     #!/bin/bash
     set -euo pipefail
+    export BOX_CALLER_PWD="${BOX_CALLER_PWD:-{{invocation_directory()}}}"
     bash "{{repo_dir}}/scripts/unshare.sh" "$@"
-
-# ─── web flavors (+ pi) ────────────────────────────────────────────────────────
-# The dsh and ch flavors are suffixes, not verb families: `just up
-# <p>-dsh` / `just up <p>-ch`, `just clean <p>-ch`, `just logs
-# <p>-dsh` (first-auth token) / `just logs <p>-ch` (UI password),
-# `just purge <p>-dsh`, `just expose <p>-ch HOST[:PORT]`.
-# Where do you find the web URLs? `just ls` shows them per project
-# (`http://<proj>-dsh.localhost:4080` / `http://<proj>-ch.localhost:4080`),
-# and `up` / `logs` print them too.
-# The pi flavor follows the same suffix model but is a TUI (like the
-# bare opencode flavor): `just up <p>-pi`, then run `pi` inside; no URL,
-# no password, nothing to print after start.
 
 # ─── secrets / gateway ────────────────────────────────────────────────────────
 
-# audit [NAME] [-f] [-n N] [--denied] [--summary] [--raw] — inspect or stream gateway audit logs.
+# Inspect or stream gateway audit logs
 [group('secrets')]
 [positional-arguments]
 audit *args:
     #!/bin/bash
     set -euo pipefail
+    export BOX_CALLER_PWD="${BOX_CALLER_PWD:-{{invocation_directory()}}}"
     bash "{{repo_dir}}/scripts/audit.sh" "{{vm_name}}" "$@"
 
-# seed-secrets [VM] — stream ~/.ai-secrets/ai-gateway.env into VM RAM (/run) and restart the gateway.
+# Stream ~/.ai-secrets into VM RAM tmpfs
 [group('secrets')]
 seed-secrets name=vm_name:
     #!/bin/bash
@@ -1290,16 +976,28 @@ seed-secrets name=vm_name:
     SRC="$HOME/.ai-secrets/ai-gateway.env"
     if [ ! -f "$SRC" ]; then
         echo "[seed-secrets] no $SRC — seeding empty RAM secrets (gateway routes will return 401 until created)" >&2
-        limactl shell "$vm" -- sudo bash "{{repo_in_vm}}/scripts/seed-secrets.sh" < /dev/null
+        limactl shell "$vm" -- sudo bash -lc '
+          r="${1:-}"
+          if [ -z "$r" ]; then
+            if [ -d /mnt/ai-sandbox-repo ]; then r="/mnt/ai-sandbox-repo"; else r="/mnt/projects/ai-sandbox"; fi
+          fi
+          exec bash "${r}/scripts/seed-secrets.sh"
+        ' _ "{{repo_in_vm}}" < /dev/null
         exit 0
     fi
     perm="$(stat -f '%Lp' "$SRC" 2>/dev/null || true)"
     if [ "$perm" != "600" ]; then
         echo "[seed-secrets] WARNING: $SRC is mode ${perm:-unknown} (wanted 600) — run: chmod 600 ~/.ai-secrets/ai-gateway.env" >&2
     fi
-    limactl shell "$vm" -- sudo bash "{{repo_in_vm}}/scripts/seed-secrets.sh" < "$SRC"
+    limactl shell "$vm" -- sudo bash -lc '
+      r="${1:-}"
+      if [ -z "$r" ]; then
+        if [ -d /mnt/ai-sandbox-repo ]; then r="/mnt/ai-sandbox-repo"; else r="/mnt/projects/ai-sandbox"; fi
+      fi
+      exec bash "${r}/scripts/seed-secrets.sh"
+    ' _ "{{repo_in_vm}}" < "$SRC"
 
-# gateway-reload [NAME] — copy Caddyfile to VM, validate, gracefully reload gateway & sync tokens.
+# Reload gateway Caddyfile & sync tokens
 [group('secrets')]
 gateway-reload name=vm_name:
     #!/bin/bash
@@ -1346,7 +1044,7 @@ gateway-reload name=vm_name:
 
 # ─── last resort ──────────────────────────────────────────────────────────────
 
-# nuke [NAME] — delete the VM entirely (tier-3 reset); source + secrets survive on the Mac.
+# Delete VM entirely (source & secrets survive)
 [group('vm')]
 nuke name=vm_name:
     #!/bin/bash

@@ -8,7 +8,7 @@
 #   scripts/bump.sh --all
 #
 # Runs ON THE MAC (needs curl + python3; no jq dependency). Wrappers:
-# `just bump-agents` / `just bump-all`. Follow with `just build`.
+# `box bump-agents` / `box bump-all`. Follow with `box build`.
 #
 # Guarantees: the file is rewritten ATOMICALLY and only with pins that
 # actually resolved; any upstream fetch failure skips that pin with a

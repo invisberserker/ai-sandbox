@@ -8,6 +8,19 @@
 # =============================================================================
 set -euo pipefail
 
-AI_SANDBOX_DIR="${AI_SANDBOX_DIR:-$HOME/ai-projects/ai-sandbox}"
+if [ -z "${AI_SANDBOX_DIR:-}" ]; then
+    if [ -f "$HOME/oss/ai-sandbox/Justfile" ]; then
+        AI_SANDBOX_DIR="$HOME/oss/ai-sandbox"
+    else
+        AI_SANDBOX_DIR="$HOME/ai-projects/ai-sandbox"
+    fi
+fi
 export BOX_CALLER_PWD="$PWD"
+case "${1:-}" in
+    ""|--list|-l|--help|-h|help)
+        if [ "$#" -le 1 ]; then
+            exec bash "$AI_SANDBOX_DIR/scripts/help.sh"
+        fi
+        ;;
+esac
 exec just --justfile "$AI_SANDBOX_DIR/Justfile" --working-directory "$AI_SANDBOX_DIR" "$@"

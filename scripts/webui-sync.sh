@@ -13,7 +13,11 @@ set -euo pipefail
 ETC_DIR="/etc/ai-webui"
 RUN_DIR="/run/ai-webui"
 CADDYFILE="${ETC_DIR}/Caddyfile"
-SRC_CADDYFILE="/mnt/projects/ai-sandbox/gateway/webui.Caddyfile"
+if [ -f /mnt/ai-sandbox-repo/gateway/webui.Caddyfile ]; then
+    SRC_CADDYFILE="/mnt/ai-sandbox-repo/gateway/webui.Caddyfile"
+else
+    SRC_CADDYFILE="/mnt/projects/ai-sandbox/gateway/webui.Caddyfile"
+fi
 UNIT_FILE="/etc/systemd/system/ai-webui.service"
 ROUTES_FILE="${RUN_DIR}/routes.caddy"
 ADMIN_SOCK="unix//var/lib/caddy-webui/admin.sock"

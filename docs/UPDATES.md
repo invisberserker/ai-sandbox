@@ -16,18 +16,18 @@ build` runs that skip bake.
 ## 1. Refresh agent CLIs (the weekly habit)
 
 ```bash
-just bump-agents      # scripts/bump.sh rewrites the pins in docker-bake.hcl
+box bump-agents       # scripts/bump.sh rewrites the pins in docker-bake.hcl
                       # from npm / GitHub — fetch failures skip, never guess
-just build            # layer cache absorbs base+node-core+toolchains;
+box build             # layer cache absorbs base+node-core+toolchains;
                       # rebuilds the four thin agent tails (~1 min each;
                       # whiteboard needs no rebuild — it IS toolchains)
-just verify
+box verify
 ```
 
 Running sandboxes keep their old image until restarted — the running
 container is immutable. Restart the flavor with `clean
 <p>[-dsh|-ch|-pi|-clean]` then `up <p>[-dsh|-ch|-pi|-clean]` to pick
-up the new `:latest`; a fresh `just shell` only applies to a closed
+up the new `:latest`; a fresh `box shell` only applies to a closed
 flavor.
 
 Notes:
@@ -41,7 +41,7 @@ Notes:
   bundle embeds the pi-ai catalog — treat that failure as the bump
   doing its job, not as noise to bypass.
   `uv` lives in the shared toolchains layer — refresh it with
-  `just bump-all`.
+  `box bump-all`.
 - `NODE_VERSION` is **major-pinned** — `bump-all` only ever takes newer
   releases within the major it reads from docker-bake.hcl. Moving majors
   (e.g. 26 → 28) is a deliberate, manual edit of that file.
@@ -55,7 +55,7 @@ Notes:
   uv's managed download.
 - Want to pin a project to a known-good day? Its
   `~/.config/ai-sandbox-projects/<project>/.sandbox.env`:
-  `IMAGE_TAG=20261120` — `just build` stamps date tags alongside
+  `IMAGE_TAG=20261120` — `box build` stamps date tags alongside
   `:latest` on every run, and the pin applies to every flavor of the
   project (they are built together). `IMAGE_TAG` accepts any tag on the
   standard `ai-<flavor>` image, not only dates.
@@ -67,11 +67,11 @@ Notes:
 ## 2. Refresh toolchains (monthly-ish)
 
 ```bash
-just bump-all         # patches within the pinned node major, typescript,
+box bump-all          # patches within the pinned node major, typescript,
                       # fnm, uv, go, rust stable, cargo-binstall, and the
                       # ubuntu base digest
-just build
-just verify
+box build
+box verify
 ```
 
 Expect a fuller rebuild (base digest change invalidates everything): ~10-15
@@ -81,7 +81,7 @@ layer and its four agent tails rebuild; base and node-core stay cached.
 ## 3. Rebuild the VM (when you want a clean slate, or sizing changed)
 
 ```bash
-just vm-rebuild       # limactl delete + start + build
+box vm-rebuild        # limactl delete + start + build
 ```
 
 What survives (because it lives on the Mac):
@@ -89,13 +89,13 @@ What survives (because it lives on the Mac):
 - all project source (`~/ai-projects/*`),
 - per-project sandbox configs (`~/.config/ai-sandbox-projects/*`),
 - APFS workspace snapshots (`~/.ai-snapshots/*`),
-- the secrets file (`~/.ai-secrets/ai-gateway.env`) — `just vm-up`
+- the secrets file (`~/.ai-secrets/ai-gateway.env`) — `box vm-up`
   automatically streams keys into VM RAM (`/run/ai-gateway/secrets.env`)
   and syncs project phantom tokens after boot.
 
 What dies (by design, all re-derivable):
 
-- the outer image cache (`just build` re-derives it; the mirror's cache
+- the outer image cache (`box build` re-derives it; the mirror's cache
   dies too, so the first pull of each base layer after a rebuild is
   full-size, and later pulls are local),
 - every flavor's named volumes: inner docker images, build caches,
@@ -104,19 +104,19 @@ What dies (by design, all re-derivable):
   gateway wiring, so no login is lost.
   **If you care about a project's inner images or DSH/Pi sessions, re-plan
   before `vm-rebuild`** — there is no volume export path by design; the
-  cheap insurance is `just verify` after rebuild,
+  cheap insurance is `box verify` after rebuild,
 - the registry mirror's cache (it refills as sandboxes pull).
 
 For size changes, set `cpus`/`memory`/`disk` in `.lima.env` (template:
-`.lima.env.example`) and run `just vm-rebuild`. If you recreate manually
+`.lima.env.example`) and run `box vm-rebuild`. If you recreate manually
 with `limactl`:
 
 ```bash
 limactl stop ai-box && limactl delete ai-box
 limactl start --name=ai-box --set '.cpus=8' --set '.memory="24GiB"' \
-    ~/ai-projects/ai-sandbox/vm/ai-box.yaml
-just vm-up            # applies docker group, RAM secrets, and phantom tokens
-just build
+    ~/oss/ai-sandbox/vm/ai-box.yaml
+box vm-up             # applies docker group, RAM secrets, and phantom tokens
+box build
 ```
 
 ## 4. Moving off the pinned kernel
@@ -133,11 +133,11 @@ When you *want* a newer kernel/OS, do it deliberately:
    in-place upgrade:
 
    ```bash
-   just vm-shell
+   box vm-shell
    sudo apt-mark unhold $(apt-mark showhold | grep ^linux)   # or edit the yaml
    sudo apt update && sudo apt install --install-recommends linux-generic-hwe-24.04
    sudo reboot
-   # after reboot: sysbox-mgr/fs running? sandbox boots? (just verify)
+   # after reboot: sysbox-mgr/fs running? sandbox boots? (box verify)
    # if good: re-hold the NEW kernel the same way provisioning does
    ```
 
@@ -155,19 +155,18 @@ When you *want* a newer kernel/OS, do it deliberately:
 
 Same principle: point the `images:` URLs in `vm/ai-box.yaml` at the new
 release **only after** sysbox documents support for its default kernel,
-bump `SYSBOX_VERSION`, then `just vm-rebuild`. The image side is
+bump `SYSBOX_VERSION`, then `box vm-rebuild`. The image side is
 independent — the base ref (and its digest) is owned by
 `docker-bake.hcl`; the tag-form `UBUNTU_IMAGE` default in the Dockerfile
 only serves bare `docker build` runs that skip bake. Refresh it with
-`just bump-all`.
+`box bump-all`.
 
 ## What updates NEVER touch
 
 - Project source (`~/ai-projects/*`), per-project configs
   (`~/.config/ai-sandbox-projects/*`), APFS snapshots
   (`~/.ai-snapshots/*`), and secrets (`~/.ai-secrets/ai-gateway.env`).
-- Anything on the Mac outside `~/ai-projects` (note: after pulling
-  updates to `bin/box`, `completions/_box`, or `host/*`, refresh your
-  installed Mac copies per [HOST-SETUP.md](HOST-SETUP.md)).
+- Anything on the Mac outside `~/ai-projects` (after pulling updates to
+  `bin/box`, `completions/_box`, or `host/*`, run `box status --sync`).
 - Other projects' volumes — `vm-rebuild` aside, motions 1-2 are
   per-image, motion 3 per-VM, never per-neighbor-project.

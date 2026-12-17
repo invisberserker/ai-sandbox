@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # =============================================================================
-# share.sh — stage host files or directories read-only into a project sandbox
+# share.sh — stage host files, directories, or clipboard images read-only
 # =============================================================================
 # Usage:
-#   box share <proj>               list shared items for <proj>
-#   box share <proj> <file>        share a single regular non-symlink file
-#   box share <proj> -r <dir>      share a directory recursively (regular files only)
+#   box share [proj]                  list shared items for [proj] (or CWD)
+#   box share [proj] <file>           share a single regular non-symlink file
+#   box share [proj] -r <dir>         share a directory recursively (regular files)
+#   box share [proj] --clip           drop macOS clipboard image to /mnt/shared-ro
 #
 # Staged into ~/.config/ai-sandbox-projects/<base>/shared/ (0755, files 0644,
 # subdirs 0755 so virtiofs 65534:65534 UID mapping inside Sysbox containers
@@ -13,22 +14,42 @@
 # =============================================================================
 set -euo pipefail
 
+SCRIPT_DIR="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+REPO_DIR="$(cd -P "$SCRIPT_DIR/.." && pwd -P)"
+
 usage() {
     cat <<'EOF'
 usage:
-  box share <proj>               list shared items in /mnt/shared-ro
-  box share <proj> <file>        share a regular file read-only
-  box share <proj> -r <dir>      share a directory recursively (regular files only)
+  box share [proj]                  list shared items in /mnt/shared-ro
+  box share [proj] <file>           share a regular file read-only
+  box share [proj] -r <dir>         share a directory recursively (regular files only)
+  box share [proj] --clip           save macOS clipboard image to /mnt/shared-ro and copy path
+
+options:
+  -r, --recursive   share directory recursively
+      --clip        drop macOS clipboard image (PNG) into /mnt/shared-ro/clip-*.png
+      --no-copy     (with --clip) skip copying container path back to macOS clipboard
+  -h, --help        show this help
 EOF
 }
 
 recursive=0
+clip=0
+no_copy=0
 declare -a positional=()
 
 while [ "$#" -gt 0 ]; do
     case "$1" in
         -r|--recursive)
             recursive=1
+            shift
+            ;;
+        --clip)
+            clip=1
+            shift
+            ;;
+        --no-copy)
+            no_copy=1
             shift
             ;;
         -h|--help)
@@ -47,32 +68,160 @@ while [ "$#" -gt 0 ]; do
     esac
 done
 
-if [ "${#positional[@]}" -eq 0 ] || [ "${#positional[@]}" -gt 2 ]; then
+if [ "$clip" = 1 ] && [ "$recursive" = 1 ]; then
+    echo "cannot combine --clip with -r/--recursive" >&2
+    exit 1
+fi
+
+if [ "${#positional[@]}" -gt 2 ]; then
     usage >&2
     exit 1
 fi
 
-proj="${positional[0]}"
-src="${positional[1]:-}"
-
-[[ "$proj" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || { echo "invalid project name '$proj'" >&2; exit 1; }
-case "$proj" in
-    *-dsh)   base="${proj%-dsh}" ;;
-    *-ch)    base="${proj%-ch}" ;;
-    *-pi)    base="${proj%-pi}" ;;
-    *-clean) base="${proj%-clean}" ;;
-    *)       base="$proj" ;;
-esac
-[[ "$base" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || { echo "invalid project name '$base'" >&2; exit 1; }
-
 PROJECTS_ROOT="${AI_PROJECTS_DIR:-$HOME/ai-projects}"
 CFG_ROOT="${AI_SANDBOX_CFG_ROOT:-$HOME/.config/ai-sandbox-projects}"
+
+strip_flavor() {
+    case "$1" in
+        *-dsh)   printf '%s\n' "${1%-dsh}" ;;
+        *-ch)    printf '%s\n' "${1%-ch}" ;;
+        *-pi)    printf '%s\n' "${1%-pi}" ;;
+        *-clean) printf '%s\n' "${1%-clean}" ;;
+        *)       printf '%s\n' "$1" ;;
+    esac
+}
+
+is_known_project() {
+    local cand="$1" b
+    [[ "$cand" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || return 1
+    b="$(strip_flavor "$cand")"
+    [ -d "$PROJECTS_ROOT/$b" ] && [ -f "$CFG_ROOT/$b/.sandbox.env" ]
+}
+
+proj=""
+src=""
+
+if [ "$clip" = 1 ]; then
+    if [ "${#positional[@]}" -gt 1 ]; then
+        echo "unexpected argument '${positional[1]}' with --clip" >&2
+        exit 1
+    fi
+    proj="$(bash "$SCRIPT_DIR/resolve-project.sh" --repo-dir "$REPO_DIR" "${positional[0]:-}")"
+elif [ "${#positional[@]}" -eq 0 ]; then
+    if [ "$recursive" = 1 ]; then
+        echo "missing directory path after -r" >&2
+        usage >&2
+        exit 1
+    fi
+    proj="$(bash "$SCRIPT_DIR/resolve-project.sh" --repo-dir "$REPO_DIR")"
+elif [ "${#positional[@]}" -eq 1 ]; then
+    if [ "$recursive" = 1 ]; then
+        proj="$(bash "$SCRIPT_DIR/resolve-project.sh" --repo-dir "$REPO_DIR")"
+        src="${positional[0]}"
+    elif is_known_project "${positional[0]}"; then
+        proj="${positional[0]}"
+    else
+        proj="$(bash "$SCRIPT_DIR/resolve-project.sh" --repo-dir "$REPO_DIR")"
+        src="${positional[0]}"
+    fi
+else
+    proj="${positional[0]}"
+    src="${positional[1]}"
+fi
+
+[[ "$proj" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || { echo "invalid project name '$proj'" >&2; exit 1; }
+base="$(strip_flavor "$proj")"
+[[ "$base" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || { echo "invalid project name '$base'" >&2; exit 1; }
+
 proj_dir="$PROJECTS_ROOT/$base"
 cfg_dir="$CFG_ROOT/$base"
 shared_dir="$cfg_dir/shared"
 
 [ -d "$proj_dir" ] || { echo "no project dir ~/ai-projects/$base (try: box new $base)" >&2; exit 1; }
 [ -f "$cfg_dir/.sandbox.env" ] || { echo "no $cfg_dir/.sandbox.env (try: box new $base)" >&2; exit 1; }
+
+env_value() {
+    [ -f "$1" ] || return 0
+    sed -n "s/^$2=//p" "$1" | tail -1 \
+      | sed 's/[[:space:]]*#.*$//; s/^[[:space:]]*//; s/[[:space:]]*$//'
+}
+
+# Clipboard image drop mode
+if [ "$clip" = 1 ]; then
+    install -d -m 0755 "$shared_dir"
+    tmp="$(mktemp "$shared_dir/.tmp-clip-XXXXXX.png")"
+    trap 'rm -f "$tmp"' EXIT
+
+    if [ -n "${AI_SANDBOX_CLIP_SOURCE_FILE:-}" ]; then
+        [ -f "$AI_SANDBOX_CLIP_SOURCE_FILE" ] || { echo "clipboard source file not found: $AI_SANDBOX_CLIP_SOURCE_FILE" >&2; exit 1; }
+        cp -f "$AI_SANDBOX_CLIP_SOURCE_FILE" "$tmp"
+    else
+        command -v osascript >/dev/null 2>&1 || { echo "osascript not found (macOS required for --clip)" >&2; exit 1; }
+        res="$(osascript -l JavaScript - "$tmp" <<'JXA'
+ObjC.import('AppKit');
+function run(argv) {
+  var outPath = argv[0];
+  var pb = $.NSPasteboard.generalPasteboard;
+  var img = $.NSImage.alloc.initWithPasteboard(pb);
+  if (!img || img.isNil()) { return "NO_IMAGE"; }
+  var tiff = img.TIFFRepresentation;
+  if (!tiff || tiff.isNil()) { return "NO_IMAGE"; }
+  var rep = $.NSBitmapImageRep.imageRepWithData(tiff);
+  if (!rep || rep.isNil()) { return "NO_IMAGE"; }
+  var png = rep.representationUsingTypeProperties($.NSBitmapImageFileTypePNG, $());
+  if (!png || png.isNil()) { return "NO_IMAGE"; }
+  var ok = png.writeToFileAtomically(outPath, true);
+  return ok ? "OK" : "WRITE_FAIL";
+}
+JXA
+)"
+        case "$res" in
+            OK) ;;
+            NO_IMAGE)
+                echo "no image on macOS clipboard (plain text already pastes directly in TUI)" >&2
+                exit 1
+                ;;
+            *)
+                echo "failed to read clipboard image ($res)" >&2
+                exit 1
+                ;;
+        esac
+    fi
+
+    chmod 0644 "$tmp"
+    ts="$(date +%Y%m%d-%H%M%S)"
+    fname="clip-${ts}.png"
+    idx=1
+    while [ -e "$shared_dir/$fname" ]; do
+        fname="clip-${ts}-${idx}.png"
+        idx=$((idx + 1))
+    done
+    mv -f "$tmp" "$shared_dir/$fname"
+    trap - EXIT
+
+    keep="$(env_value "$cfg_dir/.sandbox.env" SANDBOX_CLIP_KEEP)"
+    [ -n "$keep" ] || keep="${SANDBOX_CLIP_KEEP:-5}"
+    case "$keep" in
+        0) ;;
+        ''|*[!0-9]*) keep=5 ;;
+    esac
+    if [ "$keep" != "0" ]; then
+        (find "$shared_dir" -mindepth 1 -maxdepth 1 -type f -name 'clip-*.png' 2>/dev/null \
+          | sed 's|.*/||' | LC_ALL=C sort -r | tail -n +"$((keep + 1))" || true) \
+          | while IFS= read -r old; do
+              [ -n "$old" ] && rm -f "$shared_dir/$old"
+            done
+    fi
+
+    cpath="/mnt/shared-ro/$fname"
+    if [ "$no_copy" = 0 ] && [ "${BOX_NO_CLIP_COPY:-0}" != "1" ] && command -v pbcopy >/dev/null 2>&1; then
+        printf '%s' "$cpath" | pbcopy
+        echo "shared clipboard image -> $cpath (in $base; path copied to clipboard)"
+    else
+        echo "shared clipboard image -> $cpath (in $base)"
+    fi
+    exit 0
+fi
 
 # List mode
 if [ -z "$src" ]; then

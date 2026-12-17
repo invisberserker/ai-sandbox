@@ -1,6 +1,6 @@
 # Runbook — troubleshooting
 
-Symptoms → causes → fixes. When in doubt: `just verify` first; it narrows
+Symptoms → causes → fixes. When in doubt: `box verify` first; it narrows
 the layer faster than reading logs.
 
 ## Two network layers
@@ -19,17 +19,17 @@ Read this before debugging any port.
   - **persistent window** (known, contiguous dev ports): set
     `SANDBOX_PORTS=1` + `PORT_BASE`/`PORT_BASE_END` in the project's
     `.sandbox.env` — the Justfile merges `sandbox/compose.ports.yaml` on
-    `just up`, publishing your window AS-IS (sandbox port N → Mac
+    `box up`, publishing your window AS-IS (sandbox port N → Mac
     localhost:N). The DSH and OpenChamber UIs are routed separately by
     Caddy on VM port `4080` (`WEBUI_PORT`); with `SANDBOX_PORTS=1` on,
     the `-dsh`/`-ch` flavors replace the base window with their own
     (`DSH_PORT_BASE`/`CHAMBER_PORT_BASE`), so all flavors of one dir
     coexist (the `-pi` flavor, like the bare one, keeps the base window).
   - **ad-hoc relay** (any port, any time, live `shell` sessions too):
-    `just expose <name> [HOST:CONTAINER]` — a throwaway socat relay on
+    `box expose <name> [HOST:CONTAINER]` — a throwaway socat relay on
     the project's own network, targeting the compose service name (a
-    sandbox recreate is absorbed via DNS). `just expose <name>` (no
-    spec) lists what the sandbox is listening on; `just unexpose`
+    sandbox recreate is absorbed via DNS). `box expose <name>` (no
+    spec) lists what the sandbox is listening on; `box unexpose`
     releases relays (`--all` = every relay on the VM). The VM's own
     listeners (gateway `:4000`, Web UI proxy `:4080`, mirror `:5000`) are
     reserved — claiming them fails loudly.
@@ -42,11 +42,11 @@ Read this before debugging any port.
   listeners are invisible to any publish or relay.
 - The web-UI flavors are fronted by the VM-side Caddy reverse proxy
   (`ai-webui.service` on `127.0.0.1:4080`), which lima forwards to macOS
-  `127.0.0.1:4080`. `just up <p>-dsh` routes `http://<p>-dsh.localhost:4080`
-  to the container's `:3080` over the compose network, and `just up <p>-ch`
+  `127.0.0.1:4080`. `box up <p>-dsh` routes `http://<p>-dsh.localhost:4080`
+  to the container's `:3080` over the compose network, and `box up <p>-ch`
   routes `http://<p>-ch.localhost:4080` to `:3000` — no raw UI ports are
-  published on VM loopback, and the UIs remain gated (dsh: boot token;
-  ch: UI password in `just logs <p>-ch`).
+  published on VM loopback, and `box open <p>-dsh|-ch` handles auth/passwords
+  and opens your browser (or inspect `box logs <p>-ch`).
 
 **Worked example — fullstack web app, TUI and web flavors up.** Project
 `webapp`, vite on sandbox :5173, API on :5174. In
@@ -58,21 +58,21 @@ PORT_BASE=5173
 PORT_BASE_END=5199
 ```
 
-`just up webapp` → Mac `http://localhost:5173` (vite) and `:5174` (API).
-`just up webapp-dsh` → the DSH flavor's dev servers appear inside
+`box up webapp` → Mac `http://localhost:5173` (vite) and `:5174` (API).
+`box up webapp-dsh` → the DSH flavor's dev servers appear inside
 `DSH_PORT_BASE..` instead (default 3200-3399) while the DSH UI stays at
 `http://webapp-dsh.localhost:4080`. A port outside any window — say the agent starts a
-demo on :8080 — is one command: `just expose webapp 8080`. Two sandboxes
+demo on :8080 — is one command: `box expose webapp 8080`. Two sandboxes
 claiming the same Mac port collide like host docker: loud
 "port already allocated" — re-window one or `expose` on another number
-(`just expose webapp-dsh 8081:8080`).
+(`box expose webapp-dsh 8081:8080`).
 
 ## Sandbox won't start: runc / "namespace" / "mount" errors
 
 Almost always **sysbox vs kernel**. Check:
 
 ```bash
-just vm-shell
+box vm-shell
 uname -r                          # expect 6.8.0-xx-generic (noble GA)
 apt-mark showhold                 # expect the linux-* packages held
 systemctl status sysbox-mgr sysbox-fs
@@ -98,15 +98,15 @@ The entrypoint prints `[sandbox-init] ERROR ... Log tail:` — read it.
   `iptables-legacy` switch got lost in a custom build (Dockerfile, stage
   base). Legacy is required under user namespaces.
 - Stale `docker.pid` after a hard kill → entrypoint already cleans it;
-  if it recurs, the volume may hold older state: `just clean <p>` then
-  retry; escalate to `just purge <p>` (drops inner images).
+  if it recurs, the volume may hold older state: `box clean <p>` then
+  retry; escalate to `box purge <p>` (drops inner images).
 - **Corrupted inner image store** (`failed to read ... metadata.json`):
   two causes. A SIGKILLed dockerd on the persistent volume (exactly what
   the entrypoint's graceful shutdown prevents), or a second daemon on
   the same store. The `shell` recipe refuses to start while that flavor
   is `up` (or a forgotten `shell` session still holds the store) — the
   guard exists to prevent exactly this. If you hit it via raw docker
-  anyway: `just purge <p>[-dsh|-ch|-pi|-clean]`. Painful once, then never again.
+  anyway: `box purge <p>[-dsh|-ch|-pi|-clean]`. Painful once, then never again.
 
 ## DNS: nested containers can't resolve
 
@@ -162,7 +162,7 @@ public IP, replacing the systemd-resolved symlink — pinning resolved.conf
 globals instead would be silently ignored, because the DHCP link's per-link
 DNS wins default-route lookups. Neither touches images or volumes — no
 rebuild needed — and both re-apply on every VM boot. To apply live now,
-from a VM shell (`just vm-shell`):
+from a VM shell (`box vm-shell`):
 
 ```bash
 # step 3 live — restarting docker restarts every running sandbox:
@@ -195,7 +195,7 @@ virtiofs files present as 65534:65534 inside the user namespace.
 
 ## Agent can't reach its provider (401/403/404/connection refused)
 
-1. `just verify` → gateway default-deny, `caddy validate`, L7 checks, audit log, and route checks.
+1. `box verify` → gateway default-deny, `caddy validate`, L7 checks, audit log, and route checks.
 2. From inside the sandbox, test the exact base URL your harness uses
    (using the container's `$OPENCODE_API_KEY` / `$DEEPSEEK_API_KEY` phantom tokens):
 
@@ -213,8 +213,8 @@ virtiofs files present as 65534:65534 inside the user namespace.
 
    200 = real key seeded and route works; 401 with `ai-gateway: ...` =
    project phantom token missing/not synced/revoked (`ALLOW_*=0`) → check
-   `.sandbox.env` and run `just gateway-reload` (or `just up`); 401 from
-   upstream = real key missing or rejected → `just seed-secrets`; 403 =
+   `.sandbox.env` and run `box gateway-reload` (or `box up`); 401 from
+   upstream = real key missing or rejected → `box seed-secrets`; 403 =
    path not allowed by L7 fence or route prefix wrong (default deny);
    404/502 = path/base-URL drift or upstream unreachable.
 3. Inspect the structured gateway audit log from the Mac:
@@ -225,9 +225,9 @@ virtiofs files present as 65534:65534 inside the user namespace.
    ```
 
 4. Connection refused = gateway down on the VM:
-   `systemctl status ai-gateway` inside `just vm-shell`.
+   `systemctl status ai-gateway` inside `box vm-shell`.
 5. Edited a route in `gateway/Caddyfile`? The VM uses its own copy.
-   Run `just gateway-reload` (copy + validate + graceful reload); `seed-secrets`
+   Run `box gateway-reload` (copy + validate + graceful reload); `seed-secrets`
    only updates keys.
 6. A CLI that ignores base URLs (rare, usually proprietary builds): use
    the mitmproxy ladder (SECURITY.md), direct BYOK, or pin a version that
@@ -241,7 +241,7 @@ virtiofs files present as 65534:65534 inside the user namespace.
    `deepseek` endpoint-override: check
    `/root/.config/opencode/opencode.json` — volumes seeded before the
    override was baked keep the old copy, so hand-edit it or
-   `just purge <project>`. Do NOT "fix" it with `/connect` and the real
+   `box purge <project>`. Do NOT "fix" it with `/connect` and the real
    key — that is direct BYOK, the real key lands inside the sandbox.
 
 ## The echo-logging test (what OpenCode really sends per API family)
@@ -262,9 +262,9 @@ guesses:
 2. Does every family round-trip through the gateway with a real reply?
 
 Nothing sensitive is logged: only dummy keys ever reach the gateway; the
-real key is injected after the log point. Prereqs: `just verify` green
-and real keys seeded (`just seed-secrets`) — bringing the stack up from
-a bare Mac: `just vm-up && just build && just seed-secrets && just
+real key is injected after the log point. Prereqs: `box verify` green
+and real keys seeded (`box seed-secrets`) — bringing the stack up from
+a bare Mac: `box vm-up && box build && box seed-secrets && box
 verify`.
 
 1. **Temporary echo route on the gateway.** Production JSON audit logging
@@ -273,7 +273,7 @@ verify`.
    `handle /echo/*` block inside the site block of `gateway/Caddyfile`
    (and if you also want raw un-scrubbed headers in journald during the
    probe, temporarily remove the `fields { ... }` filter — restore it
-   when done!), then apply with `just gateway-reload`:
+   when done!), then apply with `box gateway-reload`:
 
    ```caddyfile
    	handle /echo/* {
@@ -297,7 +297,7 @@ verify`.
    on the VM:
 
    ```bash
-   just new probe && just shell probe
+   box new probe && box shell probe
    ```
 
    ```bash
@@ -349,7 +349,7 @@ verify`.
      authenticates by Authorization for every family.
    - Any OTHER non-empty family key header (e.g. a future `x-api-key`)
      → add a matching `header_up -<header>` line to the route and
-     `just gateway-reload` before step 4.
+     `box gateway-reload` before step 4.
 
 4. **Real round-trip.** Restore the route and repeat the same four
    models:
@@ -364,11 +364,11 @@ verify`.
 
    | Symptom | Meaning | Fix |
    | --- | --- | --- |
-   | 401 (`ai-gateway: ...`) | phantom token missing or revoked | `just gateway-reload` or check `ALLOW_OPENCODE_GO` |
-   | 401 (upstream) | route works; the real key is missing or rejected | `just seed-secrets` from the Mac |
+   | 401 (`ai-gateway: ...`) | phantom token missing or revoked | `box gateway-reload` or check `ALLOW_OPENCODE_GO` |
+   | 401 (upstream) | route works; the real key is missing or rejected | `box seed-secrets` from the Mac |
    | 403 | path disallowed by L7 fence or matched no route | base URL lost its `/opencode-go/inference/go/` prefix |
    | 404 / 502 | path / base-URL drift, or upstream unreachable | compare the logged path against the family table in step 3 |
-   | one family 401s while the others 200, and step 3 showed its native key header | upstream reads the family-native header first | add a `header_up -<header>` drop line to the route (a value swap would inject it into every request), then `just gateway-reload` |
+   | one family 401s while the others 200, and step 3 showed its native key header | upstream reads the family-native header first | add a `header_up -<header>` drop line to the route (a value swap would inject it into every request), then `box gateway-reload` |
 
 5. **Scripted cross-check** (optional; from inside the sandbox — each
    call spends a sliver of the Go allowance):
@@ -395,7 +395,7 @@ verify`.
 
 6. **Cleanup.** Remove ONLY the temporary `handle /echo/*` block from
    `gateway/Caddyfile` (keep the production `log { ... }` block!) and run
-   `just gateway-reload`. Then `just purge <throwaway-project>` to wipe the
+   `box gateway-reload`. Then `box purge <throwaway-project>` to wipe the
    probe project's volume; its config was already repaired by step 4's sed.
 
 Notes:
@@ -412,29 +412,30 @@ Notes:
 
 ## DSH web UI: page loads, API calls fail
 
-- `just logs <project>-dsh`: confirm the printed URL/token and that DSH
+- `box open <project>-dsh` (or `box logs <project>-dsh`): confirm the printed URL/token and that DSH
   started on the sandbox eth0 address.
 - In the DSH Models page, the custom provider must be
   `http://host.docker.internal:4000/deepseek/v1` with protocol
   **OpenAI Chat Completions** and `DEEPSEEK_API_KEY` as the dummy.
-- `just verify` should show `/deepseek` reaches the upstream. A 403 means
+- `box verify` should show `/deepseek` reaches the upstream. A 403 means
   the route is wrong; 401 means the real key is missing on the VM.
 - If you open the UI via a different hostname/port, DSH's Host/Origin
   fence rejects it. Use `http://<project>-dsh.localhost:4080`, or put the
   extra authority in `DSH_TRUSTED_HOSTS` in
   `~/.config/ai-sandbox-projects/<project>/.sandbox.env`
-  (space-separated; `just clean <project>-dsh` + `just up <project>-dsh`
+  (space-separated; `box clean <project>-dsh` + `box up <project>-dsh`
   after changing it).
-- If the page is unreachable on the Mac, check that `just up <project>-dsh`
+- If the page is unreachable on the Mac, check that `box up <project>-dsh`
   is used, that `systemctl status ai-webui` is active on the VM, and
   that `127.0.0.1:4080` is listening (`ss -ltn` on the VM).
 
 ## "disk full" on the VM
 
-Usual suspects in order:
+Start from the Mac with `box ls --stats` (shows VM disk + per-flavor
+volume sizes) and `box status` (VM disk). To inspect deeper:
 
 ```bash
-just vm-shell
+box vm-shell
 docker system df                                    # outer: dangling images
 docker volume ls                                    # stale project volumes
 du -sh /var/lib/docker/volumes/*/  | sort -h | tail # biggest inner-docker caches
@@ -443,7 +444,7 @@ du -sh /mnt/projects/*                              # source (should be small �
                                                     #  node_modules in the tree)
 ```
 
-Fixes: `just clean <stale-project>[-dsh|-ch|-pi|-clean]` (or `purge` if the
+Fixes: `box clean <stale-project>[-dsh|-ch|-pi|-clean]` (or `purge` if the
 project-flavor is dead), `docker image prune` on the VM. The build-cache
 redirect exists so
 `target/` and `node_modules` DON'T land in the Mac tree — if they do,
@@ -459,7 +460,7 @@ tail -50 ~/.lima/ai-box/ha.stderr.log  # hostagent log from the last boot
 limactl shell ai-box                 # if it's up enough to try
 ```
 
-Provisioning is idempotent — the standard unstick is `just vm-rebuild`
+Provisioning is idempotent — the standard unstick is `box vm-rebuild`
 (~3-5 min). Persistent failures: check free disk on the Mac (VM disk is
 sparse but grows), and that no other hypervisor pegged the machine.
 
@@ -469,11 +470,11 @@ Reading a stuck boot (things the probe clock won't tell you):
   lima moves on — "pending for ten minutes" means *failing*, not slow.
 - Probe failures are silent on the console; the hostagent log names the
   failing one: `grep 'executing script' ~/.lima/<vm>/ha.stderr.log | tail`.
-- The VM user's docker group is applied — and verified — by `just vm-up`
-  after the boot; `just verify` re-checks it (it runs docker as the VM
-  user). `docker info` failing inside vm-shell → run `just vm-up`.
-- Provisioning re-runs when the hostagent starts: `just vm-stop && just
-  vm-up`, or `just vm-rebuild`. A reboot from inside the VM skips it
+- The VM user's docker group is applied — and verified — by `box vm-up`
+  after the boot; `box verify` re-checks it (it runs docker as the VM
+  user). `docker info` failing inside vm-shell → run `box vm-up`.
+- Provisioning re-runs when the hostagent starts: `box vm-stop && box
+  vm-up`, or `box vm-rebuild`. A reboot from inside the VM skips it
   (same cloud-init instance-id). Scripts run under `set -x`; the trace
   is in /var/log/cloud-init-output.log.
 - `failed to bind host port …: cannot assign requested address` = the
@@ -495,10 +496,10 @@ Reading a stuck boot (things the probe clock won't tell you):
 
 ## Escalation ladder (when something is deeply wedged)
 
-1. `just clean <p>[-dsh|-ch|-pi|-clean]` → retry `shell`
-2. `just purge <p>[-dsh|-ch|-pi|-clean]` → retry (drops inner images/caches/agent
+1. `box clean <p>[-dsh|-ch|-pi|-clean]` → retry `shell`
+2. `box purge <p>[-dsh|-ch|-pi|-clean]` → retry (drops inner images/caches/agent
    state; the -dsh form also drops dsh-home, the -pi form pi-home)
 3. fallback runtime profile (see above) for *that project*
-4. `just vm-rebuild`
-5. `limactl delete -f ai-box && just vm-up && just build` (same as 4;
-   listed for when `just` itself is the wedged part)
+4. `box vm-rebuild`
+5. `limactl delete -f ai-box && box vm-up && box build` (same as 4;
+   listed for when `box` itself is the wedged part)

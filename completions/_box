@@ -46,7 +46,8 @@ _box_snapshots() {
     [[ -d "$snap_dir" ]] || return 0
     local -a snaps
     local s
-    for s in "$snap_dir"/[0-9](#c8)-[0-9](#c6)(/N); do
+    for s in "$snap_dir"/[0-9](#c8)-[0-9](#c6)*(/N); do
+        [[ "${s:t}" == pre-rollback-* ]] && continue
         snaps+=("${s:t}")
     done
     snaps=(${(Oa)snaps})
@@ -73,7 +74,14 @@ _box_shared_items() {
 }
 
 _box() {
-    local repo="${AI_SANDBOX_DIR:-$HOME/ai-projects/ai-sandbox}"
+    local repo="${AI_SANDBOX_DIR:-}"
+    if [[ -z "$repo" ]]; then
+        if [[ -f "$HOME/oss/ai-sandbox/Justfile" ]]; then
+            repo="$HOME/oss/ai-sandbox"
+        else
+            repo="$HOME/ai-projects/ai-sandbox"
+        fi
+    fi
     local justfile="$repo/Justfile"
 
     if (( CURRENT == 2 )); then
@@ -99,8 +107,24 @@ _box() {
 
     local cmd="${words[2]}"
     case "$cmd" in
-        vm-up|vm-stop|vm-shell|vm-rebuild|status|nuke|build|verify|ls|activate|seed-secrets|gateway-reload)
+        vm-up|vm-stop|vm-shell|vm-rebuild|nuke|build|verify|activate|seed-secrets|gateway-reload)
             if (( CURRENT == 3 )); then
+                _box_vms
+            fi
+            ;;
+        ls)
+            if (( CURRENT >= 3 )); then
+                local -a flags
+                flags=('--stats:include CPU/RAM, volume sizes, and VM disk')
+                _describe -t flags 'flag' flags
+                _box_vms
+            fi
+            ;;
+        status)
+            if (( CURRENT >= 3 )); then
+                local -a flags
+                flags=('--sync:sync drifted Mac host copies from repo')
+                _describe -t flags 'flag' flags
                 _box_vms
             fi
             ;;
@@ -113,7 +137,8 @@ _box() {
                     '-n:number of trailing lines'
                     '--tail:number of trailing lines'
                     '--denied:only show 401/403 or denied entries'
-                    '--summary:summarize counts by project and provider'
+                    '--notify:macOS notification on denied 401/403 entries (with -f)'
+                    '--summary:summarize counts, rate, latency, and bytes'
                     '--raw:raw JSON log lines'
                     '--vm:target VM name'
                 )
@@ -123,11 +148,21 @@ _box() {
             ;;
         share)
             if (( CURRENT == 3 )); then
+                local -a flags
+                flags=(
+                    '--clip:drop macOS clipboard image into /mnt/shared-ro'
+                    '-r:share a directory recursively'
+                )
+                _describe -t flags 'flag' flags
                 _box_projects_bare
             elif (( CURRENT == 4 )); then
                 local -a flags
-                flags=('-r:share a directory recursively')
+                flags=(
+                    '--clip:drop macOS clipboard image into /mnt/shared-ro'
+                    '-r:share a directory recursively'
+                )
                 _describe -t flags 'flag' flags
+                _box_projects_bare
                 _files
             elif (( CURRENT >= 5 )); then
                 _files
@@ -136,11 +171,28 @@ _box() {
         unshare)
             if (( CURRENT == 3 )); then
                 local -a extra
-                extra=('--all:remove all shared items across every project')
+                extra=(
+                    '--all:remove all shared items across every project'
+                    '--clip:remove clipboard drops (clip-*)'
+                )
                 _describe -t flags 'scope' extra
                 _box_projects_bare
-            elif (( CURRENT == 4 )) && [[ "${words[3]}" != "--all" ]]; then
-                _box_shared_items "${words[3]}"
+            elif (( CURRENT == 4 )); then
+                if [[ "${words[3]}" == "--clip" ]]; then
+                    local -a extra
+                    extra=('--all:remove clipboard drops across every project')
+                    _describe -t flags 'scope' extra
+                    _box_projects_bare
+                elif [[ "${words[3]}" == "--all" ]]; then
+                    local -a extra
+                    extra=('--clip:remove only clipboard drops across every project')
+                    _describe -t flags 'scope' extra
+                else
+                    local -a extra
+                    extra=('--clip:remove clipboard drops for this project')
+                    _describe -t flags 'scope' extra
+                    _box_shared_items "${words[3]}"
+                fi
             fi
             ;;
         new)
@@ -152,6 +204,18 @@ _box() {
             if (( CURRENT == 3 )); then
                 _box_projects_flavored
             elif (( CURRENT == 4 )); then
+                _box_vms
+            fi
+            ;;
+        open)
+            if (( CURRENT >= 3 )); then
+                local -a flags
+                flags=(
+                    '--print:print URL without opening browser'
+                    '--vm:target VM name'
+                )
+                _describe -t flags 'flag' flags
+                _box_projects_flavored
                 _box_vms
             fi
             ;;
@@ -184,12 +248,32 @@ _box() {
                 _box_vms
             fi
             ;;
-        rollback)
+        snapshot)
             if (( CURRENT == 3 )); then
                 _box_projects_bare
-            elif (( CURRENT == 4 )); then
+            fi
+            ;;
+        rollback)
+            if (( CURRENT == 3 )); then
+                local -a flags
+                flags=(
+                    '--diff:diff snapshot against live workspace'
+                    '--path:restore a single relative path'
+                    '--include-git:include .git in --diff'
+                    '--vm:target VM name'
+                )
+                _describe -t flags 'flag' flags
+                _box_projects_bare
+            elif (( CURRENT >= 4 )); then
+                local -a flags
+                flags=(
+                    '--diff:diff snapshot against live workspace'
+                    '--path:restore a single relative path'
+                    '--include-git:include .git in --diff'
+                    '--vm:target VM name'
+                )
+                _describe -t flags 'flag' flags
                 _box_snapshots "${words[3]}"
-            elif (( CURRENT == 5 )); then
                 _box_vms
             fi
             ;;
