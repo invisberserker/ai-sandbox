@@ -397,7 +397,11 @@ if ! image_exists ai-opencode:latest || ! image_exists ai-deepseek:latest \
   rm -rf "$SMOKE_CFG"
   bad "concurrency smoke skipped — build all five flavors first (just build)"
 else
-  mkdir -p "$SMOKE_DIR"
+  mkdir -p "$SMOKE_DIR" "$SMOKE_DIR/.git/hooks"
+  printf '[core]\n\tbare = false\n' > "$SMOKE_DIR/.git/config"
+  printf 'SECRET_TOKEN=real-secret\n' > "$SMOKE_DIR/.env"
+  printf 'SECRET_TOKEN=example\n' > "$SMOKE_DIR/.env.example"
+  printf 'PRIVATE KEY\n' > "$SMOKE_DIR/test.pem"
   install -d -m 0755 "$SMOKE_CFG/shared"
   printf 'shared-smoke-ok\n' > "$SMOKE_CFG/shared/hello.txt"
   chmod 0644 "$SMOKE_CFG/shared/hello.txt"
@@ -411,10 +415,13 @@ else
     'DSH_PORT_BASE=3540' 'DSH_PORT_BASE_END=3549' \
     'CHAMBER_PORT_BASE=3550' 'CHAMBER_PORT_BASE_END=3559' \
     > "$SMOKE_CFG/.sandbox.env"
+  SMOKE_MASK_FILE="$(bash "$REPO_DIR/scripts/compose-masks.sh" "$SMOKE" "$SMOKE_DIR" "$SMOKE_DIR" "$SMOKE_CFG" "$SMOKE_CFG")"
+  SMOKE_MASK_ARGS=()
+  [ -n "$SMOKE_MASK_FILE" ] && SMOKE_MASK_ARGS=(-f "$SMOKE_MASK_FILE")
 
   SANDBOX_IMAGE=ai-opencode:latest SANDBOX_CFG_DIR="$SMOKE_CFG" COMPOSE_PROJECT_NAME="$SMOKE" WEBUI_PORT=4080 \
     docker compose --env-file "$SMOKE_CFG/.sandbox.env" \
-    -f "$REPO_DIR/sandbox/compose.sandbox.yaml" -f "$REPO_DIR/sandbox/compose.ports.yaml" \
+    -f "$REPO_DIR/sandbox/compose.sandbox.yaml" -f "$REPO_DIR/sandbox/compose.ports.yaml" "${SMOKE_MASK_ARGS[@]}" \
     --project-directory "$SMOKE_DIR" --project-name "$SMOKE" up -d >/dev/null 2>&1 \
     && ok "conc: opencode sandbox boots (project $SMOKE)" \
     || bad "conc: opencode sandbox boots (project $SMOKE)"
@@ -569,6 +576,21 @@ else
     else
       bad "conc: /mnt/shared-ro readability / read-only enforcement"
     fi
+    if ! docker exec "$cid" sh -c 'touch /workspace/.git/hooks/pre-commit' >/dev/null 2>&1 \
+       && docker exec "$cid" sh -c 'echo "# writable" >> /workspace/.git/config' >/dev/null 2>&1; then
+      ok "conc: .git/hooks read-only (MNT_LOCKED) while .git/config remains writable"
+    else
+      bad "conc: .git/hooks ro / .git/config rw enforcement"
+    fi
+    if [ ! -s "$SMOKE_DIR/.env" ] || [ "$(docker exec "$cid" cat /workspace/.env 2>/dev/null)" != "" ]; then
+      bad "conc: .env secret mask check"
+    elif ! docker exec "$cid" sh -c 'echo x > /workspace/.env' >/dev/null 2>&1 \
+         && [ "$(docker exec "$cid" cat /workspace/test.pem 2>/dev/null)" = "" ] \
+         && [ "$(docker exec "$cid" cat /workspace/.env.example 2>/dev/null)" = "SECRET_TOKEN=example" ]; then
+      ok "conc: SANDBOX_MASK hides .env and test.pem while preserving .env.example"
+    else
+      bad "conc: SANDBOX_MASK enforcement"
+    fi
     docker exec -d "$cid" python3 -m http.server $RPORT >/dev/null 2>&1
     sleep 1
     docker rm -f "${SMOKE}-expose-$RPORT" >/dev/null 2>&1 || true
@@ -645,7 +667,7 @@ else
   relay_ids="$(docker ps -aq --filter label=ai-sandbox.relay="$SMOKE" 2>/dev/null)"
   [ -n "$relay_ids" ] && docker rm -f $relay_ids >/dev/null 2>&1 || true
   SANDBOX_IMAGE=ai-opencode:latest SANDBOX_CFG_DIR="$SMOKE_CFG" COMPOSE_PROJECT_NAME="$SMOKE" WEBUI_PORT=4080 docker compose --env-file "$SMOKE_CFG/.sandbox.env" \
-    -f "$REPO_DIR/sandbox/compose.sandbox.yaml" -f "$REPO_DIR/sandbox/compose.ports.yaml" \
+    -f "$REPO_DIR/sandbox/compose.sandbox.yaml" -f "$REPO_DIR/sandbox/compose.ports.yaml" "${SMOKE_MASK_ARGS[@]}" \
     --project-directory "$SMOKE_DIR" --project-name "$SMOKE" down -v >/dev/null 2>&1 || true
   SANDBOX_IMAGE=ai-deepseek:latest SANDBOX_CFG_DIR="$SMOKE_CFG" COMPOSE_PROJECT_NAME="$SMOKE-dsh" WEBUI_PORT=4080 docker compose --env-file "$SMOKE_CFG/.sandbox.env" \
     -f "$REPO_DIR/sandbox/compose.sandbox.yaml" -f "$REPO_DIR/sandbox/compose.ports.yaml" \

@@ -182,6 +182,10 @@ compose vm project *args:
     if [ "$flavor" = "pi" ]; then
         files+=(-f "{{repo_in_vm}}/sandbox/compose.pi.yaml")
     fi
+    mask_file="$(bash "{{repo_dir}}/scripts/compose-masks.sh" "$base" "$d" "$g" "$cfg_dir" "$cfg_g")"
+    if [ -n "$mask_file" ]; then
+        files+=(-f "$mask_file")
+    fi
     # A FOLLOWING log stream is infinite by design. Ctrl+C travels through
     # the ssh pty as the remote side exiting 130 — the follow's intended
     # end, not a failure. Remap 130 → 0 for follow invocations only, so
