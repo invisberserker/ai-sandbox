@@ -23,9 +23,8 @@ and `-ch` web UIs — run inside sandboxes in the VM.
 
 ## 1. Place the repo
 
-Keep the live `ai-sandbox` control repo outside `~/ai-projects` (recommended:
-`~/oss/ai-sandbox`, mounted read-only into the VM at `/mnt/ai-sandbox-repo`;
-`~/ai-projects/ai-sandbox` also still works if you don't relocate it):
+Keep the live `ai-sandbox` control repo outside `~/ai-projects` (default:
+`~/oss/ai-sandbox`, mounted read-only into the VM at `/mnt/ai-sandbox-repo`):
 
 ```bash
 mkdir -p ~/oss

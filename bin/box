@@ -8,12 +8,10 @@
 # =============================================================================
 set -euo pipefail
 
-if [ -z "${AI_SANDBOX_DIR:-}" ]; then
-    if [ -f "$HOME/oss/ai-sandbox/Justfile" ]; then
-        AI_SANDBOX_DIR="$HOME/oss/ai-sandbox"
-    else
-        AI_SANDBOX_DIR="$HOME/ai-projects/ai-sandbox"
-    fi
+AI_SANDBOX_DIR="${AI_SANDBOX_DIR:-$HOME/oss/ai-sandbox}"
+if [ ! -f "$AI_SANDBOX_DIR/Justfile" ]; then
+    echo "ai-sandbox repo not found at '$AI_SANDBOX_DIR' (set AI_SANDBOX_DIR if located elsewhere)" >&2
+    exit 1
 fi
 export BOX_CALLER_PWD="$PWD"
 case "${1:-}" in

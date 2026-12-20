@@ -16,7 +16,7 @@ vm_name        := env_var_or_default("VM_NAME", "ai-box")
 default_flavor := env_var_or_default("DEFAULT_FLAVOR", "oc")
 webui_port     := env_var_or_default("WEBUI_PORT", "4080")
 repo_dir   := justfile_directory()
-repo_in_vm := env_var_or_default("AI_SANDBOX_REPO_IN_VM", "") # empty = auto-detect /mnt/ai-sandbox-repo -> /mnt/projects/ai-sandbox inside VM
+repo_in_vm := env_var_or_default("AI_SANDBOX_REPO_IN_VM", "/mnt/ai-sandbox-repo")
 cfg_root   := env_var("HOME") / ".config/ai-sandbox-projects"
 cfg_in_vm  := "/mnt/sandbox-cfg"         # read-only per-project config mount inside the VM
 
@@ -60,13 +60,7 @@ _webui_sync vm:
     set -euo pipefail
     vm="{{vm}}"
     [[ "$vm" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "invalid VM name '$vm'" >&2; exit 1; }
-    limactl shell "$vm" -- sudo bash -lc '
-      r="${1:-}"
-      if [ -z "$r" ]; then
-        if [ -d /mnt/ai-sandbox-repo ]; then r="/mnt/ai-sandbox-repo"; else r="/mnt/projects/ai-sandbox"; fi
-      fi
-      exec bash "${r}/scripts/webui-sync.sh"
-    ' _ "{{repo_in_vm}}"
+    limactl shell "$vm" -- sudo bash -lc 'exec bash "$1/scripts/webui-sync.sh"' _ "{{repo_in_vm}}"
 
 # internal: refuse to sandbox the live control repo itself.
 [private]
@@ -193,15 +187,8 @@ compose vm project *args:
       cd "$1"
       export SANDBOX_IMAGE="$2" SANDBOX_CFG_DIR="$3" COMPOSE_PROJECT_NAME="$4" WEBUI_PORT="$5"
       mask="$6"
-      r_override="$7"
+      repo_vm="$7"
       shift 7
-      if [ -n "$r_override" ]; then
-        repo_vm="$r_override"
-      elif [ -d /mnt/ai-sandbox-repo ]; then
-        repo_vm="/mnt/ai-sandbox-repo"
-      else
-        repo_vm="/mnt/projects/ai-sandbox"
-      fi
       cfiles=()
       while [ "$#" -gt 0 ]; do
         case "$1" in
@@ -385,13 +372,7 @@ _bake group name:
     [[ "$vm" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "invalid VM name '$vm'" >&2; exit 1; }
     # IMAGE_TAG flows into docker-bake.hcl via getenv() (see the hcl header)
     export IMAGE_TAG="$(date +%Y%m%d)"
-    limactl shell "$vm" -- env IMAGE_TAG="$IMAGE_TAG" bash -lc '
-      r="${1:-}"
-      if [ -z "$r" ]; then
-        if [ -d /mnt/ai-sandbox-repo ]; then r="/mnt/ai-sandbox-repo"; else r="/mnt/projects/ai-sandbox"; fi
-      fi
-      cd "$r/images" && exec docker buildx bake -f docker-bake.hcl "$2"
-    ' _ "{{repo_in_vm}}" "$group"
+    limactl shell "$vm" -- env IMAGE_TAG="$IMAGE_TAG" bash -lc 'cd "$1/images" && exec docker buildx bake -f docker-bake.hcl "$2"' _ "{{repo_in_vm}}" "$group"
 
 # Refresh agent CLI pins in docker-bake.hcl
 [group('images')]
@@ -410,13 +391,7 @@ verify name=vm_name:
     set -euo pipefail
     vm="{{name}}"
     [[ "$vm" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "invalid VM name '$vm'" >&2; exit 1; }
-    limactl shell "$vm" -- bash -lc '
-      r="${1:-}"
-      if [ -z "$r" ]; then
-        if [ -d /mnt/ai-sandbox-repo ]; then r="/mnt/ai-sandbox-repo"; else r="/mnt/projects/ai-sandbox"; fi
-      fi
-      exec bash "${r}/scripts/verify.sh"
-    ' _ "{{repo_in_vm}}"
+    limactl shell "$vm" -- bash -lc 'exec bash "$1/scripts/verify.sh"' _ "{{repo_in_vm}}"
 
 # ─── projects / sandboxes ─────────────────────────────────────────────────────
 
@@ -985,26 +960,14 @@ seed-secrets name=vm_name:
     SRC="$HOME/.ai-secrets/ai-gateway.env"
     if [ ! -f "$SRC" ]; then
         echo "[seed-secrets] no $SRC — seeding empty RAM secrets (gateway routes will return 401 until created)" >&2
-        limactl shell "$vm" -- sudo bash -lc '
-          r="${1:-}"
-          if [ -z "$r" ]; then
-            if [ -d /mnt/ai-sandbox-repo ]; then r="/mnt/ai-sandbox-repo"; else r="/mnt/projects/ai-sandbox"; fi
-          fi
-          exec bash "${r}/scripts/seed-secrets.sh"
-        ' _ "{{repo_in_vm}}" < /dev/null
+        limactl shell "$vm" -- sudo bash -lc 'exec bash "$1/scripts/seed-secrets.sh"' _ "{{repo_in_vm}}" < /dev/null
         exit 0
     fi
     perm="$(stat -f '%Lp' "$SRC" 2>/dev/null || true)"
     if [ "$perm" != "600" ]; then
         echo "[seed-secrets] WARNING: $SRC is mode ${perm:-unknown} (wanted 600) — run: chmod 600 ~/.ai-secrets/ai-gateway.env" >&2
     fi
-    limactl shell "$vm" -- sudo bash -lc '
-      r="${1:-}"
-      if [ -z "$r" ]; then
-        if [ -d /mnt/ai-sandbox-repo ]; then r="/mnt/ai-sandbox-repo"; else r="/mnt/projects/ai-sandbox"; fi
-      fi
-      exec bash "${r}/scripts/seed-secrets.sh"
-    ' _ "{{repo_in_vm}}" < "$SRC"
+    limactl shell "$vm" -- sudo bash -lc 'exec bash "$1/scripts/seed-secrets.sh"' _ "{{repo_in_vm}}" < "$SRC"
 
 # Reload gateway Caddyfile & sync tokens
 [group('secrets')]

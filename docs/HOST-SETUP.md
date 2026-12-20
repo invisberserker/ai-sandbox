@@ -7,8 +7,7 @@ symlinking or sourcing directly from a writable project tree.
 ## 1. `box` CLI shim (run commands from any directory)
 
 Install `bin/box` to `~/.dev/box` (`~/.dev` is already on your `PATH`; it
-automatically prefers `~/oss/ai-sandbox` when present and falls back to
-`~/ai-projects/ai-sandbox`, or set `AI_SANDBOX_DIR` if the repo lives
+defaults to `~/oss/ai-sandbox`, or set `AI_SANDBOX_DIR` if the repo lives
 elsewhere):
 
 ```bash
@@ -35,7 +34,7 @@ If your checkout currently lives at `~/ai-projects/ai-sandbox`:
 ```bash
 mkdir -p ~/oss
 mv ~/ai-projects/ai-sandbox ~/oss/ai-sandbox
-# Refresh ~/.dev/box (now auto-detects ~/oss/ai-sandbox) and update VM mounts:
+# Refresh ~/.dev/box (defaults to ~/oss/ai-sandbox) and update VM mounts:
 install -m 0755 ~/oss/ai-sandbox/bin/box ~/.dev/box
 box vm-up              # prompts y/N to mount ~/oss/ai-sandbox at /mnt/ai-sandbox-repo:ro
 box status --sync      # sync completions + host git guard copies

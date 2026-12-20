@@ -286,9 +286,6 @@ provision:
         if [ -f /mnt/ai-sandbox-repo/gateway/Caddyfile ]; then
           REPO_IN_VM="/mnt/ai-sandbox-repo"
           break
-        elif [ -f /mnt/projects/ai-sandbox/gateway/Caddyfile ]; then
-          REPO_IN_VM="/mnt/projects/ai-sandbox"
-          break
         fi
         sleep 1
       done
@@ -367,9 +364,6 @@ provision:
       for _ in $(seq 1 30); do
         if [ -f /mnt/ai-sandbox-repo/gateway/webui.Caddyfile ]; then
           REPO_IN_VM="/mnt/ai-sandbox-repo"
-          break
-        elif [ -f /mnt/projects/ai-sandbox/gateway/webui.Caddyfile ]; then
-          REPO_IN_VM="/mnt/projects/ai-sandbox"
           break
         fi
         sleep 1

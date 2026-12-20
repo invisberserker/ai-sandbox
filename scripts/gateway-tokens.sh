@@ -13,7 +13,7 @@ vm="${1:?usage: gateway-tokens.sh <vm>}"
 [[ "$vm" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "invalid VM name '$vm'" >&2; exit 1; }
 
 CFG_ROOT="${AI_SANDBOX_CFG_ROOT:-$HOME/.config/ai-sandbox-projects}"
-REPO_IN_VM="${AI_SANDBOX_REPO_IN_VM:-}"
+REPO_IN_VM="${AI_SANDBOX_REPO_IN_VM:-/mnt/ai-sandbox-repo}"
 
 # compose-style value: last assignment wins, inline comment stripped.
 env_value() { # env_value <file> <key>
@@ -52,10 +52,4 @@ if [ -d "$CFG_ROOT" ]; then
     done < <(find "$CFG_ROOT" -mindepth 2 -maxdepth 2 -name '.sandbox.env' 2>/dev/null | LC_ALL=C sort)
 fi
 
-printf '%s' "$tsv" | limactl shell "$vm" -- sudo bash -lc '
-  r="${1:-}"
-  if [ -z "$r" ]; then
-    if [ -d /mnt/ai-sandbox-repo ]; then r="/mnt/ai-sandbox-repo"; else r="/mnt/projects/ai-sandbox"; fi
-  fi
-  exec bash "${r}/scripts/gateway-apply-tokens.sh"
-' _ "$REPO_IN_VM"
+printf '%s' "$tsv" | limactl shell "$vm" -- sudo bash -lc 'exec bash "$1/scripts/gateway-apply-tokens.sh"' _ "$REPO_IN_VM"
