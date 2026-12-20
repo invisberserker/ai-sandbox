@@ -4,7 +4,8 @@
 # =============================================================================
 # Driven by ~/.config/ai-sandbox-projects/<project>/.ai.env:
 #
-#   GIT_AGENT_NAME=...   GIT_AGENT_EMAIL=...   (optional container-only identity)
+#   GIT_AGENT_NAME=...   GIT_AGENT_EMAIL=...   (optional overrides; default:
+#                                               AI / nonexistent@nullptr.com)
 #   GIT_SSH_KEY_B64=<single-line base64 of private key>  (optional SSH key)
 #   GIT_SSH_HOST=github.com                             (optional forge host)
 #
@@ -12,37 +13,32 @@
 # by /etc/profile.d/ai-sandbox.sh (idempotent, near-zero cost).
 #
 # - GIT_AGENT_NAME / GIT_AGENT_EMAIL write to container-local ~/.gitconfig
-#   even when GIT_SSH_KEY_B64 is unset, so agents never need to touch
-#   /workspace/.git/config (which is shared with macOS).
+#   even when GIT_SSH_KEY_B64 is unset (or .ai.env is absent), so agents never
+#   need to touch /workspace/.git/config (which is shared with macOS).
 # - GIT_SSH_KEY_B64 materializes ~/.ssh/agent_ed25519 (0600, container-only,
 #   never on a volume) and pins it in ~/.ssh/config. Use a read-only Deploy
 #   Key for private `git fetch`/`pull` while keeping SANDBOX_ALLOW_GIT_PUSH=0.
 #
-# Exits 0 quietly when nothing is configured: must never break a login shell.
+# Exits 0 quietly when no SSH key is configured: must never break a login shell.
 # =============================================================================
 set -euo pipefail
 
 REAL_GIT="/usr/bin/git"
 
-ARG_QUIET=false
-[ "${1:-}" = "--quiet" ] && ARG_QUIET=true
+[ "${1:-}" = "--quiet" ] || true
+
+DEFAULT_AGENT_NAME="AI"
+DEFAULT_AGENT_EMAIL="nonexistent@nullptr.com"
 
 KEY_B64="${GIT_SSH_KEY_B64:-}"
-AGENT_NAME="${GIT_AGENT_NAME:-}"
-AGENT_EMAIL="${GIT_AGENT_EMAIL:-}"
-
-if [ -z "$KEY_B64" ] && [ -z "$AGENT_NAME" ] && [ -z "$AGENT_EMAIL" ]; then
-  if [ "$ARG_QUIET" = false ]; then
-    echo "[agent-git-auth] GIT_SSH_KEY_B64 / GIT_AGENT_* not set — nothing to install (see sandbox/ai.env.example)" >&2
-  fi
-  exit 0
-fi
+AGENT_NAME="${GIT_AGENT_NAME:-$DEFAULT_AGENT_NAME}"
+AGENT_EMAIL="${GIT_AGENT_EMAIL:-$DEFAULT_AGENT_EMAIL}"
 
 # Commit identity (container-local ~/.gitconfig — never /workspace/.git/config).
-if [ -n "$AGENT_NAME" ]; then
+if [ "$("$REAL_GIT" config --global --get user.name 2>/dev/null || true)" != "$AGENT_NAME" ]; then
   "$REAL_GIT" config --global user.name "$AGENT_NAME"
 fi
-if [ -n "$AGENT_EMAIL" ]; then
+if [ "$("$REAL_GIT" config --global --get user.email 2>/dev/null || true)" != "$AGENT_EMAIL" ]; then
   "$REAL_GIT" config --global user.email "$AGENT_EMAIL"
 fi
 

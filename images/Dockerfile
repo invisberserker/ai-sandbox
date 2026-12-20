@@ -270,6 +270,13 @@ COPY --chmod=0755 rootfs/usr/local/bin/sandbox-netguard /usr/local/bin/sandbox-n
 COPY --chmod=0755 rootfs/usr/local/bin/agent-git-auth /usr/local/bin/agent-git-auth
 COPY --chmod=0755 rootfs/usr/local/bin/git /usr/local/bin/git
 
+# Default container-only git commit identity (applied to ~/.gitconfig at boot
+# by agent-git-auth). Overridden by GIT_AGENT_NAME / GIT_AGENT_EMAIL in a
+# project's .ai.env (Compose env_file beats image ENV; do NOT set these in
+# compose.sandbox.yaml `environment:`, which would override .ai.env).
+ENV GIT_AGENT_NAME=AI \
+    GIT_AGENT_EMAIL=nonexistent@nullptr.com
+
 # Belt-and-suspenders push guardrail: rewrite remote push URLs in /etc/gitconfig
 # so aliases or direct /usr/bin/git invocations fail unless SANDBOX_ALLOW_GIT_PUSH=1
 # strips this section at boot. clone/fetch/pull/ls-remote remain untouched.

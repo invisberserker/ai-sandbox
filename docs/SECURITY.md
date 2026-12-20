@@ -214,12 +214,13 @@ Mac.** Two layers enforce this:
    `SANDBOX_ALLOW_GIT_PUSH=1` is set in the project's read-only
    `~/.config/ai-sandbox-projects/<p>/.sandbox.env`.
 
-**Container-only commit identity (no `.git/config` pollution):** Set
-`GIT_AGENT_NAME` and `GIT_AGENT_EMAIL` in `.ai.env` (works standalone,
-even without `GIT_SSH_KEY_B64`). `docker-entrypoint.sh` and login shells
-apply them via `agent-git-auth` to container-local `/root/.gitconfig`
-only — never `/workspace/.git/config`, so Mac-side commits keep your real
-author identity.
+**Container-only commit identity (no `.git/config` pollution):** Every
+sandbox gets `AI <nonexistent@nullptr.com>` applied to container-local
+`/root/.gitconfig` by default (via image `ENV` + `agent-git-auth` at boot,
+even without `.ai.env` or `GIT_SSH_KEY_B64`). Never touches
+`/workspace/.git/config`, so Mac-side commits keep your real author identity.
+Set `GIT_AGENT_NAME` and/or `GIT_AGENT_EMAIL` in `.ai.env` only to override
+the defaults for a project (Compose `env_file` beats image `ENV`).
 
 **In-workspace kernel-locked masks (`MNT_LOCKED`):** At container start, `scripts/compose-masks.sh` emits a transient Compose override so outer `dockerd` applies `MNT_LOCKED` bind mounts (un-unmountable even by UID 0 inside Sysbox):
 - **Read-only `.git/hooks`** (`SANDBOX_PROTECT_GIT_META=1`, default on when `.git/` exists): mounts `/workspace/.git/hooks` read-only while keeping `/workspace/.git/config` writable for normal remote/tracking operations. Protects macOS GUI Git clients and IDEs alongside `host/ai-git-guard.zsh`, and blocks accidental `rm -rf .git` via `EBUSY`.
@@ -255,11 +256,12 @@ scoped SSH key:
    ```
    (`docker-entrypoint.sh` strips `/etc/gitconfig`'s `pushInsteadOf`
    block at boot and `/usr/local/bin/git` passes straight through.)
-3. **Add the key & container identity in `~/.config/ai-sandbox-projects/<proj>/.ai.env`:**
+3. **Add the key (and optional identity override) in `~/.config/ai-sandbox-projects/<proj>/.ai.env`:**
    ```bash
    GIT_SSH_KEY_B64=<output of: base64 < ~/.ssh/agent_ed25519 | tr -d '\n'>
-   GIT_AGENT_NAME=agent
-   GIT_AGENT_EMAIL=agent@example.com
+   # Optional overrides (default: AI / nonexistent@nullptr.com):
+   # GIT_AGENT_NAME=agent
+   # GIT_AGENT_EMAIL=agent@example.com
    ```
 4. **Restart the sandbox and use an SSH remote:**
    ```bash

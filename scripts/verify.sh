@@ -284,9 +284,9 @@ check_tool "shared: tsc (typescript)"        ai-opencode:latest  tsc   --version
 check_tool "shared: rustc"                   ai-opencode:latest  rustc --version
 check_tool "shared: go"                      ai-opencode:latest  go    version
 check_tool "shared: uv"                      ai-opencode:latest  uv    --version
-# agent-git-auth with no GIT_SSH_KEY_B64 / GIT_AGENT_* exits 0 ("nothing to install") —
-# asserting both presence and the safe no-op behavior.
-check_tool "shared: agent-git-auth (no-op unless opted in)" ai-whiteboard:latest agent-git-auth
+# agent-git-auth applies default container-only git identity (AI /
+# nonexistent@nullptr.com) even with no GIT_SSH_KEY_B64 / .ai.env overrides.
+check_tool "shared: agent-git-auth (applies default identity)" ai-whiteboard:latest agent-git-auth
 
 if image_exists ai-whiteboard:latest; then
   # Default git-push lockdown: wrapper blocks push / -C push with exit 126,
@@ -314,7 +314,21 @@ if image_exists ai-whiteboard:latest; then
     bad "shared: git push default-deny guardrail"
   fi
 
-  # Container-only GIT_AGENT_NAME / GIT_AGENT_EMAIL apply without GIT_SSH_KEY_B64.
+  # Default container-only git identity applies without .ai.env or GIT_SSH_KEY_B64.
+  if docker run --rm --entrypoint bash ai-whiteboard:latest -c '
+       set -e
+       [ "${GIT_AGENT_NAME:-}" = "AI" ]
+       [ "${GIT_AGENT_EMAIL:-}" = "nonexistent@nullptr.com" ]
+       agent-git-auth --quiet
+       [ "$(/usr/bin/git config --global user.name)" = "AI" ]
+       [ "$(/usr/bin/git config --global user.email)" = "nonexistent@nullptr.com" ]
+     ' >/dev/null 2>&1; then
+    ok "shared: agent-git-auth applies default identity (AI <nonexistent@nullptr.com>)"
+  else
+    bad "shared: agent-git-auth default identity"
+  fi
+
+  # Container-only GIT_AGENT_NAME / GIT_AGENT_EMAIL overrides apply without GIT_SSH_KEY_B64.
   if docker run --rm --entrypoint bash \
        -e GIT_AGENT_NAME="Test Bot" -e GIT_AGENT_EMAIL="bot@example.com" \
        ai-whiteboard:latest -c '
@@ -323,9 +337,23 @@ if image_exists ai-whiteboard:latest; then
        [ "$(/usr/bin/git config --global user.name)" = "Test Bot" ]
        [ "$(/usr/bin/git config --global user.email)" = "bot@example.com" ]
      ' >/dev/null 2>&1; then
-    ok "shared: agent-git-auth sets container-local GIT_AGENT_* without SSH key"
+    ok "shared: agent-git-auth overrides container-local GIT_AGENT_* without SSH key"
   else
-    bad "shared: agent-git-auth GIT_AGENT_* without SSH key"
+    bad "shared: agent-git-auth GIT_AGENT_* override without SSH key"
+  fi
+
+  # Partial override: setting only GIT_AGENT_NAME keeps default email.
+  if docker run --rm --entrypoint bash \
+       -e GIT_AGENT_NAME="Partial Bot" \
+       ai-whiteboard:latest -c '
+       set -e
+       agent-git-auth --quiet
+       [ "$(/usr/bin/git config --global user.name)" = "Partial Bot" ]
+       [ "$(/usr/bin/git config --global user.email)" = "nonexistent@nullptr.com" ]
+     ' >/dev/null 2>&1; then
+    ok "shared: agent-git-auth partial override keeps default email"
+  else
+    bad "shared: agent-git-auth partial override"
   fi
 
   # SANDBOX_ALLOW_GIT_PUSH=1 strips the system pushInsteadOf block at boot.
@@ -608,6 +636,12 @@ else
   RPORT=3611
   cid="$(docker ps -q --filter name="^${SMOKE}-oc-agent-1$" | head -1)"
   if [ -n "$cid" ]; then
+    if [ "$(docker exec "$cid" /usr/bin/git config --global user.name 2>/dev/null || true)" = "AI" ] \
+       && [ "$(docker exec "$cid" /usr/bin/git config --global user.email 2>/dev/null || true)" = "nonexistent@nullptr.com" ]; then
+      ok "conc: default container-local git identity (AI <nonexistent@nullptr.com>)"
+    else
+      bad "conc: default container-local git identity"
+    fi
     if [ "$(docker exec "$cid" cat /mnt/shared-ro/hello.txt 2>/dev/null || true)" = "shared-smoke-ok" ] \
        && ! docker exec "$cid" sh -c 'echo nope > /mnt/shared-ro/nope' >/dev/null 2>&1; then
       ok "conc: /mnt/shared-ro is readable and enforced read-only"
