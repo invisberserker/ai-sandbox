@@ -592,15 +592,32 @@ else
     else
       bad "conc: SANDBOX_MASK enforcement"
     fi
+    # Both ends of the relay come up asynchronously: `docker exec -d`
+    # only spawns the listener (on a cold VM boot python3 + http.server
+    # imports can outlast a fixed sleep while the five smoke sandboxes
+    # are still starting their inner dockerds), and `docker run -d`
+    # returns before socat has bound the published port. Poll the
+    # end-to-end path instead of assuming a fixed sleep is enough — the
+    # old `sleep 1` + single curl made the first verify after a VM boot
+    # fail and the next (warm-cache) run pass.
     docker exec -d "$cid" python3 -m http.server $RPORT >/dev/null 2>&1
-    sleep 1
     docker rm -f "${SMOKE}-oc-expose-$RPORT" >/dev/null 2>&1 || true
     if docker run -d --rm --name "${SMOKE}-oc-expose-$RPORT" \
          --network "${SMOKE}-oc_default" \
          -p 127.0.0.1:$RPORT:$RPORT \
          --label ai-sandbox.relay="${SMOKE}-oc" --label ai-sandbox.target=agent:$RPORT \
          alpine/socat tcp-listen:$RPORT,fork,reuseaddr tcp:agent:$RPORT >/dev/null 2>&1; then
-      if curl -sf --max-time 8 "http://127.0.0.1:$RPORT/" >/dev/null 2>&1; then
+      relay_ok=0
+      relay_i=0
+      while [ "$relay_i" -lt 60 ]; do           # up to ~30s; warm runs hit on try 1
+        if curl -sf --max-time 2 "http://127.0.0.1:$RPORT/" >/dev/null 2>&1; then
+          relay_ok=1
+          break
+        fi
+        sleep 0.5
+        relay_i=$((relay_i + 1))
+      done
+      if [ "$relay_ok" = 1 ]; then
         ok "conc: expose relay serves loopback via service-name DNS"
       else
         bad "conc: expose relay answered (curl through socat + agent DNS)"
