@@ -266,6 +266,7 @@ COPY rootfs/etc/profile.d/ai-sandbox.sh /etc/profile.d/ai-sandbox.sh
 RUN printf '\n# ai-sandbox: shared profile (PATH niceties, aliases)\n[ -f /etc/profile.d/ai-sandbox.sh ] && . /etc/profile.d/ai-sandbox.sh\n' >> /root/.bashrc
 
 COPY --chmod=0755 docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+COPY --chmod=0755 rootfs/usr/local/bin/sandbox-netguard /usr/local/bin/sandbox-netguard
 COPY --chmod=0755 rootfs/usr/local/bin/agent-git-auth /usr/local/bin/agent-git-auth
 COPY --chmod=0755 rootfs/usr/local/bin/git /usr/local/bin/git
 

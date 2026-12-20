@@ -108,6 +108,54 @@ The entrypoint prints `[sandbox-init] ERROR ... Log tail:` — read it.
   guard exists to prevent exactly this. If you hit it via raw docker
   anyway: `box purge <p>[-dsh|-ch|-pi|-clean]`. Painful once, then never again.
 
+## Inner Docker network shadows `host.docker.internal` (`ECONNREFUSED <ip>:4000`)
+
+**Symptoms.** Inside a sandbox, requests to the credential gateway
+(`host.docker.internal:4000`) or registry mirror (`:5000`) fail with
+`connect ECONNREFUSED 172.20.0.1:4000` (or whichever IP VM `docker0` holds).
+Agent/subagent model calls fail with `TRANSPORT`, and the problem persists
+across VM restarts or `box up` because inner Docker's network database lives
+on the persistent `inner-docker-data` volume.
+
+**Cause.** Nested inner Docker allocated (or restored) a bridge network whose
+subnet contains `host.docker.internal` (the outer VM's `docker0` address). Once
+a local bridge owns that IP in the sandbox netns, `ip route get <ip>` resolves
+as `local`, blackholing traffic meant for the VM gateway and mirror.
+
+**Built-in prevention and auto-heal (`sandbox-netguard`).** Images include
+`/usr/local/bin/sandbox-netguard`, wired into `images/docker-entrypoint.sh`:
+
+- **Guard 1 (safe address plan):** pins inner `docker0` (`--bip`) and user
+  networks (`--default-address-pool`, `size=24`) top-down from `172.30/16`
+  downward, skipping every `/16` overlapping `host.docker.internal`, `eth0`,
+  `INNER_DNS`, default gateway, and special-use ranges.
+- **Guard 2 (AuthZ admission control):** a narrow Docker authorization plugin
+  (`--authorization-plugin=sandbox-netguard`) rejects explicit
+  `POST /networks/create` IPAM claims (`Subnet`, `IPRange`, `Gateway`,
+  `AuxAddress`/`AuxiliaryAddresses`) that overlap exact protected targets,
+  without banning `macvlan`/`ipvlan`, custom IPAM drivers, or non-overlapping
+  subnets inside the same `/16`.
+- **Guard 3a (boot auto-heal):** on startup, before launching the session,
+  disconnects running and stopped containers from any persisted conflicting
+  inner network, removes it with a loud warning, and verifies
+  `ip -4 route get "$HOST_DI_IP"` is not `local`.
+
+**Diagnose & recover manually** (for sandboxes built before `sandbox-netguard`):
+
+```bash
+# From macOS: warns if any running sandbox has a local route for host.docker.internal
+box status
+
+# From VM shell (without wiping inner-docker-data / cached images):
+docker exec <proj>-agent-1 sh -c 'ip -4 route get "$(getent ahostsv4 host.docker.internal | awk "{print \$1; exit}")"'
+docker exec <proj>-agent-1 docker network ls
+docker exec <proj>-agent-1 docker network rm <conflicting-network>
+```
+
+Or rebuild images (`box build`) and cycle the sandbox (`box clean <p> && box up <p>`)
+so boot cleanup heals it automatically while preserving inner images and build
+caches. `box purge <p>` is only a last resort (it drops inner images and caches).
+
 ## DNS: nested containers can't resolve
 
 The entrypoint passes `--dns=<upstream>` to the inner daemon because

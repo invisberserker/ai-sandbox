@@ -79,6 +79,56 @@ if [ "$(limactl list "$vm" --format '{{.Status}}' 2>/dev/null || true)" = "Runni
     echo "-- local images --"
     limactl shell "$vm" -- bash -lc \
       'docker images | grep -E "ai-(whiteboard|opencode|deepseek|chamber|pi)" || echo "  (none — run: box build)"'
+    echo "-- sandbox network health --"
+    limactl shell "$vm" -- bash -s <<'EOF'
+names="$(docker ps --filter "label=com.docker.compose.service=agent" --filter "status=running" --format '{{.Names}}' 2>/dev/null || true)"
+if [ -z "$names" ]; then
+  echo "  (no running sandboxes)"
+  exit 0
+fi
+while IFS= read -r c; do
+  [ -n "$c" ] || continue
+  res="$(docker exec -i "$c" sh 2>/dev/null <<'INNER' || echo "error|exec failed"
+ip_addr="$(getent ahostsv4 host.docker.internal 2>/dev/null | awk '{print $1; exit}')"
+if [ -z "$ip_addr" ]; then
+  echo "skip|no host.docker.internal"
+  exit 0
+fi
+route="$(ip -4 route get "$ip_addr" 2>/dev/null | head -1)"
+case "$route" in
+  local\ *) echo "warn|$ip_addr|$route" ;;
+  "") echo "unknown|$ip_addr|no route" ;;
+  *)
+    dev="$(printf '%s\n' "$route" | awk '{for (i = 1; i < NF; i++) if ($i == "dev") { print $(i + 1); exit }}')"
+    echo "ok|$ip_addr|${dev:-unknown}"
+    ;;
+esac
+INNER
+)"
+  state="${res%%|*}"
+  rest="${res#*|}"
+  case "$state" in
+    ok)
+      h_ip="${rest%%|*}"
+      h_dev="${rest#*|}"
+      printf '  ok: %s (host.docker.internal -> %s via %s)\n' "$c" "$h_ip" "$h_dev"
+      ;;
+    warn)
+      h_ip="${rest%%|*}"
+      h_route="${rest#*|}"
+      proj="${c%-agent-1}"
+      printf '  WARN: %s — local route shadows host.docker.internal (%s): %s\n' "$c" "$h_ip" "$h_route"
+      printf '        fix: remove the conflicting inner network, or after box build run: box clean %s && box up %s\n' "$proj" "$proj"
+      ;;
+    skip)
+      printf '  skip: %s (%s)\n' "$c" "$rest"
+      ;;
+    *)
+      printf '  warn: %s — could not verify host.docker.internal route (%s)\n' "$c" "$rest"
+      ;;
+  esac
+done <<< "$names"
+EOF
 fi
 
 echo "== host files =="

@@ -1,0 +1,746 @@
+#!/usr/bin/env python3
+"""sandbox-netguard — inner Docker network guard for ai-sandbox containers.
+
+Subcommands:
+  plan    Discover protected host-side targets, pick a safe top-down --bip and
+          /24 default-address-pool set, and write the policy JSON.
+  serve   Run a Docker AuthZ plugin Unix-socket HTTP server rejecting explicit
+          POST /networks/create IPAM claims that overlap protected targets.
+  ping    Probe the plugin Unix socket via POST /Plugin.Activate.
+  cleanup Auto-heal persisted inner networks overlapping protected targets
+          (disconnecting running and stopped containers first) and assert the
+          outbound route invariant for host.docker.internal / host gateway.
+
+Uses Python 3 stdlib only. Deliberately narrow: never bans macvlan/ipvlan or
+custom IPAM drivers, and checks exact protected targets rather than blocking
+whole /16s for explicit subnet claims.
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import http.server
+import ipaddress
+import json
+import os
+import re
+import signal
+import socket
+import socketserver
+import subprocess
+import sys
+import tempfile
+import threading
+import urllib.parse
+from typing import Any
+
+SPECIAL_USE_CIDRS: list[tuple[str, str]] = [
+    ("0.0.0.0/8", "special-use unspecified"),
+    ("127.0.0.0/8", "loopback"),
+    ("169.254.0.0/16", "link-local"),
+    ("224.0.0.0/4", "multicast"),
+    ("240.0.0.0/4", "reserved"),
+]
+
+# Top-down /16 candidates stay naturally disjoint from outer Docker's bottom-up
+# 172.17+ allocations. 172.31 is placed last to avoid AWS default VPCs, with
+# 10.200..10.209 as fallback if the 172.17-172.31 space is exhausted.
+CANDIDATE_SLASH16S: list[str] = [
+    f"172.{o}.0.0/16" for o in (30, 29, 28, 27, 26, 25, 24, 23, 22, 21, 20, 19, 18, 17, 31)
+] + [f"10.{o}.0.0/16" for o in range(200, 210)]
+
+_DOCKER_IFACE_PREFIXES = ("lo", "docker0", "br-", "veth")
+_NET_CREATE_RE = re.compile(r"^(/v[0-9.]+)?/networks/create/?$")
+
+
+def log(msg: str) -> None:
+    print(f"[sandbox-netguard] {msg}", file=sys.stderr, flush=True)
+
+
+def _run_cmd(args: list[str]) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(args, text=True, capture_output=True, check=False)
+
+
+def _resolve_ipv4(host: str) -> str | None:
+    try:
+        infos = socket.getaddrinfo(host, None, socket.AF_INET)
+    except OSError:
+        return None
+    for info in infos:
+        addr = info[4][0]
+        try:
+            ip = ipaddress.ip_address(addr)
+        except ValueError:
+            continue
+        if ip.version == 4:
+            return str(ip)
+    return None
+
+
+def _parse_default_route(output: str) -> tuple[str | None, str | None]:
+    gw_ip: str | None = None
+    dev: str | None = None
+    for line in output.splitlines():
+        tokens = line.split()
+        if not tokens:
+            continue
+        if "via" in tokens:
+            idx = tokens.index("via")
+            if idx + 1 < len(tokens):
+                try:
+                    ip = ipaddress.ip_address(tokens[idx + 1])
+                    if ip.version == 4:
+                        gw_ip = str(ip)
+                except ValueError:
+                    pass
+        if "dev" in tokens:
+            idx = tokens.index("dev")
+            if idx + 1 < len(tokens):
+                dev = tokens[idx + 1]
+        if gw_ip or dev:
+            break
+    return gw_ip, dev
+
+
+def _parse_local_subnets(output: str) -> list[tuple[str, str]]:
+    found: list[tuple[str, str]] = []
+    for line in output.splitlines():
+        tokens = line.split()
+        if len(tokens) < 4:
+            continue
+        iface = tokens[1].split("@", 1)[0]
+        if iface == "lo" or iface.startswith(("docker0", "br-", "veth")):
+            continue
+        if "inet" not in tokens:
+            continue
+        idx = tokens.index("inet")
+        if idx + 1 >= len(tokens):
+            continue
+        cidr_raw = tokens[idx + 1]
+        try:
+            net = ipaddress.ip_network(cidr_raw, strict=False)
+        except ValueError:
+            continue
+        if net.version == 4:
+            found.append((str(net), f"local interface {iface}"))
+    return found
+
+
+def _dedup_protected(entries: list[tuple[str, str]]) -> list[dict[str, str]]:
+    by_cidr: dict[str, list[str]] = {}
+    order: list[str] = []
+    for raw_cidr, reason in entries:
+        try:
+            norm = str(ipaddress.ip_network(raw_cidr, strict=False))
+        except ValueError:
+            continue
+        if norm not in by_cidr:
+            by_cidr[norm] = [reason]
+            order.append(norm)
+        elif reason not in by_cidr[norm]:
+            by_cidr[norm].append(reason)
+    return [{"cidr": c, "reason": "; ".join(by_cidr[c])} for c in order]
+
+
+def discover_policy(
+    dns_ip: str | None = None,
+    mirror_host: str | None = None,
+) -> dict[str, Any]:
+    """Discover protected host-side targets and local interface subnets."""
+    protected_raw: list[tuple[str, str]] = []
+
+    host_di_ip = _resolve_ipv4("host.docker.internal")
+    if host_di_ip:
+        protected_raw.append((f"{host_di_ip}/32", "host.docker.internal"))
+    else:
+        log("note: host.docker.internal did not resolve to IPv4; protecting default gateway and local subnets only")
+
+    if mirror_host and mirror_host != "host.docker.internal":
+        mirror_ip = _resolve_ipv4(mirror_host)
+        if mirror_ip:
+            protected_raw.append((f"{mirror_ip}/32", f"mirror host {mirror_host}"))
+
+    route_res = _run_cmd(["ip", "-4", "route", "show", "default"])
+    host_gw_ip, default_dev = _parse_default_route(route_res.stdout if route_res.returncode == 0 else "")
+    if host_gw_ip:
+        protected_raw.append((f"{host_gw_ip}/32", "default gateway"))
+
+    addr_res = _run_cmd(["ip", "-4", "-o", "addr", "show"])
+    if addr_res.returncode == 0:
+        protected_raw.extend(_parse_local_subnets(addr_res.stdout))
+
+    if dns_ip:
+        try:
+            ip = ipaddress.ip_address(dns_ip)
+            if ip.version == 4 and not ip.is_loopback:
+                protected_raw.append((f"{ip}/32", "inner DNS upstream"))
+        except ValueError:
+            pass
+
+    protected_raw.extend(SPECIAL_USE_CIDRS)
+    protected = _dedup_protected(protected_raw)
+
+    return {
+        "host_di_ip": host_di_ip,
+        "host_gw_ip": host_gw_ip,
+        "default_dev": default_dev,
+        "inner_dns": dns_ip,
+        "protected": protected,
+    }
+
+
+def compute_address_plan(
+    protected: list[dict[str, str]],
+) -> tuple[str, list[str]]:
+    """Return (bip, default_address_pools) avoiding all protected CIDRs."""
+    protected_nets: list[ipaddress.IPv4Network] = []
+    for entry in protected:
+        try:
+            net = ipaddress.ip_network(entry["cidr"], strict=False)
+        except (KeyError, ValueError):
+            continue
+        if isinstance(net, ipaddress.IPv4Network):
+            protected_nets.append(net)
+
+    safe_172: list[ipaddress.IPv4Network] = []
+    safe_fallback: list[ipaddress.IPv4Network] = []
+
+    for cand_str in CANDIDATE_SLASH16S:
+        cand = ipaddress.IPv4Network(cand_str)
+        if any(cand.overlaps(prot) for prot in protected_nets):
+            continue
+        if cand_str.startswith("172."):
+            safe_172.append(cand)
+        else:
+            safe_fallback.append(cand)
+
+    all_safe = safe_172 + safe_fallback
+    if not all_safe:
+        raise RuntimeError("no safe /16 candidate left for inner docker0")
+
+    bip_net = all_safe[0]
+    bip = f"{bip_net.network_address + 1}/16"
+
+    remaining_172 = [n for n in safe_172 if n != bip_net]
+    remaining_fallback = [n for n in safe_fallback if n != bip_net]
+
+    if len(remaining_172) >= 2:
+        pool_nets = remaining_172
+    else:
+        pool_nets = remaining_172 + remaining_fallback
+
+    if not pool_nets:
+        raise RuntimeError("no safe /16 candidate left for inner default-address-pool")
+
+    pools = [f"base={n},size=24" for n in pool_nets]
+    return bip, pools
+
+
+def _load_protected_nets(
+    policy: dict[str, Any],
+) -> list[tuple[ipaddress.IPv4Network, str]]:
+    result: list[tuple[ipaddress.IPv4Network, str]] = []
+    for entry in policy.get("protected") or []:
+        if not isinstance(entry, dict):
+            continue
+        cidr = entry.get("cidr")
+        reason = str(entry.get("reason") or "protected target")
+        if not isinstance(cidr, str):
+            continue
+        try:
+            net = ipaddress.ip_network(cidr, strict=False)
+        except ValueError:
+            continue
+        if isinstance(net, ipaddress.IPv4Network):
+            result.append((net, reason))
+    return result
+
+
+def _as_ipv4_network(value: Any, *, host: bool = False) -> ipaddress.IPv4Network | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    raw = value.strip()
+    try:
+        if host:
+            addr = ipaddress.ip_address(raw)
+            if addr.version != 4:
+                return None
+            return ipaddress.IPv4Network(f"{addr}/32", strict=False)
+        net = ipaddress.ip_network(raw, strict=False)
+        if net.version != 4:
+            return None
+        return net
+    except ValueError:
+        return None
+
+
+def find_overlap(
+    ipam_config: Any,
+    protected_nets: list[tuple[ipaddress.IPv4Network, str]],
+) -> tuple[str, str, str, str] | None:
+    """Return (field, value, protected_cidr, reason) on first IPv4 overlap."""
+    if not isinstance(ipam_config, list):
+        return None
+
+    for item in ipam_config:
+        if not isinstance(item, dict):
+            continue
+
+        for field in ("Subnet", "IPRange"):
+            raw = item.get(field)
+            net = _as_ipv4_network(raw, host=False)
+            if net is None:
+                continue
+            for prot, reason in protected_nets:
+                if net.overlaps(prot):
+                    return (field, str(raw).strip(), str(prot), reason)
+
+        gw_raw = item.get("Gateway")
+        gw_net = _as_ipv4_network(gw_raw, host=True)
+        if gw_net is not None:
+            for prot, reason in protected_nets:
+                if gw_net.overlaps(prot):
+                    return ("Gateway", str(gw_raw).strip(), str(prot), reason)
+
+        for aux_field in ("AuxAddress", "AuxiliaryAddresses"):
+            aux = item.get(aux_field)
+            if not isinstance(aux, dict):
+                continue
+            for key, aux_raw in aux.items():
+                aux_net = _as_ipv4_network(aux_raw, host=True)
+                if aux_net is None:
+                    continue
+                for prot, reason in protected_nets:
+                    if aux_net.overlaps(prot):
+                        return (f"{aux_field}.{key}", str(aux_raw).strip(), str(prot), reason)
+
+    return None
+
+
+def write_json_atomic(path: str, data: dict[str, Any]) -> None:
+    directory = os.path.dirname(os.path.abspath(path))
+    os.makedirs(directory, exist_ok=True)
+    fd, tmp_path = tempfile.mkstemp(prefix=".policy.", dir=directory)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(data, fh, indent=2)
+            fh.write("\n")
+        os.chmod(tmp_path, 0o600)
+        os.replace(tmp_path, path)
+    except Exception:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
+
+
+def load_policy(path: str) -> dict[str, Any]:
+    with open(path, "r", encoding="utf-8") as fh:
+        data = json.load(fh)
+    if not isinstance(data, dict):
+        raise ValueError("policy JSON must be an object")
+    return data
+
+
+def _read_chunked(rfile: Any) -> bytes:
+    chunks: list[bytes] = []
+    while True:
+        size_line = rfile.readline()
+        if not size_line:
+            break
+        semi = size_line.find(b";")
+        if semi != -1:
+            size_line = size_line[:semi]
+        size_str = size_line.strip()
+        if not size_str:
+            continue
+        size = int(size_str, 16)
+        if size == 0:
+            # Consume trailing headers up to blank line.
+            while True:
+                trailer = rfile.readline()
+                if not trailer or trailer in (b"\r\n", b"\n"):
+                    break
+            break
+        data = rfile.read(size)
+        chunks.append(data)
+        # Consume trailing CRLF after chunk payload.
+        rfile.readline()
+    return b"".join(chunks)
+
+
+def _normalize_path(uri: str) -> str:
+    raw_path = urllib.parse.urlsplit(uri).path
+    return re.sub(r"/+", "/", raw_path)
+
+
+def _make_handler(
+    protected_nets: list[tuple[ipaddress.IPv4Network, str]],
+) -> type[http.server.BaseHTTPRequestHandler]:
+    class AuthZHandler(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+            return
+
+        def _read_body(self) -> bytes:
+            te = (self.headers.get("Transfer-Encoding") or "").lower()
+            if "chunked" in te:
+                return _read_chunked(self.rfile)
+            cl_raw = self.headers.get("Content-Length")
+            if cl_raw is None:
+                return b""
+            length = int(cl_raw)
+            if length <= 0:
+                return b""
+            return self.rfile.read(length)
+
+        def _send_json(self, status: int, payload: dict[str, Any]) -> None:
+            body = json.dumps(payload).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.wfile.write(body)
+            self.close_connection = True
+
+        def _handle_authz_req(self, raw_body: bytes) -> dict[str, Any]:
+            if not raw_body:
+                return {"Allow": True}
+            req = json.loads(raw_body.decode("utf-8"))
+            if not isinstance(req, dict):
+                return {"Allow": True}
+
+            method = str(req.get("RequestMethod") or "").upper()
+            uri = str(req.get("RequestUri") or "")
+            if method != "POST":
+                return {"Allow": True}
+
+            norm_path = _normalize_path(uri)
+            if not _NET_CREATE_RE.match(norm_path):
+                return {"Allow": True}
+
+            req_body_b64 = req.get("RequestBody")
+            if not req_body_b64:
+                return {"Allow": True}
+
+            decoded = base64.b64decode(req_body_b64)
+            payload = json.loads(decoded.decode("utf-8"))
+            if not isinstance(payload, dict):
+                return {"Allow": True}
+
+            name = str(payload.get("Name") or "<unnamed>")
+            ipam = payload.get("IPAM")
+            ipam_cfg = ipam.get("Config") if isinstance(ipam, dict) else None
+            overlap = find_overlap(ipam_cfg, protected_nets)
+            if overlap is None:
+                return {"Allow": True}
+
+            field, val, prot_cidr, reason = overlap
+            msg = (
+                f"ai-sandbox netguard: network '{name}' ({field}={val}) "
+                f"overlaps protected {prot_cidr} ({reason}); "
+                f"choose a non-overlapping subnet"
+            )
+            log(f"DENY network create '{name}': {field}={val} overlaps {prot_cidr} ({reason})")
+            return {"Allow": False, "Msg": msg}
+
+        def do_POST(self) -> None:  # noqa: N802
+            path = _normalize_path(self.path)
+            try:
+                raw_body = self._read_body()
+                if path == "/Plugin.Activate":
+                    self._send_json(200, {"Implements": ["authz"]})
+                    return
+                if path == "/AuthZPlugin.AuthZRes":
+                    self._send_json(200, {"Allow": True})
+                    return
+                if path == "/AuthZPlugin.AuthZReq":
+                    self._send_json(200, self._handle_authz_req(raw_body))
+                    return
+                self._send_json(404, {"Err": f"unknown path: {path}"})
+            except Exception as exc:  # noqa: BLE001
+                log(f"ERROR handling {path}: {exc}")
+                try:
+                    if path == "/AuthZPlugin.AuthZReq":
+                        self._send_json(200, {"Allow": True})
+                    else:
+                        self._send_json(500, {"Err": str(exc)})
+                except OSError:
+                    pass
+
+    return AuthZHandler
+
+
+class ThreadingUnixStreamServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+
+def serve_plugin(policy_path: str, sock_path: str, pid_file: str | None = None) -> int:
+    policy = load_policy(policy_path)
+    protected_nets = _load_protected_nets(policy)
+
+    sock_dir = os.path.dirname(os.path.abspath(sock_path))
+    os.makedirs(sock_dir, exist_ok=True)
+    try:
+        os.unlink(sock_path)
+    except FileNotFoundError:
+        pass
+
+    handler = _make_handler(protected_nets)
+    server = ThreadingUnixStreamServer(sock_path, handler)
+    os.chmod(sock_path, 0o600)
+
+    if pid_file:
+        pid_dir = os.path.dirname(os.path.abspath(pid_file))
+        os.makedirs(pid_dir, exist_ok=True)
+        with open(pid_file, "w", encoding="utf-8") as fh:
+            fh.write(f"{os.getpid()}\n")
+
+    shutdown_started = threading.Event()
+
+    def _request_shutdown(signum: int, _frame: Any) -> None:
+        if shutdown_started.is_set():
+            return
+        shutdown_started.set()
+        threading.Thread(target=server.shutdown, daemon=True).start()
+
+    signal.signal(signal.SIGTERM, _request_shutdown)
+    signal.signal(signal.SIGINT, _request_shutdown)
+
+    log(f"serving authz plugin on {sock_path} ({len(protected_nets)} protected CIDRs)")
+    try:
+        server.serve_forever(poll_interval=0.2)
+    finally:
+        server.server_close()
+        try:
+            os.unlink(sock_path)
+        except OSError:
+            pass
+        if pid_file:
+            try:
+                os.unlink(pid_file)
+            except OSError:
+                pass
+    return 0
+
+
+def ping_plugin(sock_path: str, timeout: float = 2.0) -> bool:
+    req = (
+        b"POST /Plugin.Activate HTTP/1.1\r\n"
+        b"Host: localhost\r\n"
+        b"Content-Length: 2\r\n"
+        b"Connection: close\r\n"
+        b"\r\n"
+        b"{}"
+    )
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    sock.settimeout(timeout)
+    try:
+        sock.connect(sock_path)
+        sock.sendall(req)
+        chunks: list[bytes] = []
+        while True:
+            data = sock.recv(4096)
+            if not data:
+                break
+            chunks.append(data)
+        resp = b"".join(chunks).decode("utf-8", errors="replace")
+        head, _, body = resp.partition("\r\n\r\n")
+        first_line = head.splitlines()[0] if head else ""
+        return " 200 " in first_line and "authz" in body
+    except OSError:
+        return False
+    finally:
+        sock.close()
+
+
+def verify_route_invariant(policy: dict[str, Any]) -> bool:
+    target_ip = policy.get("host_di_ip") or policy.get("host_gw_ip")
+    if not target_ip:
+        log("note: no host_di_ip or host_gw_ip to verify route invariant")
+        return True
+
+    default_dev = policy.get("default_dev")
+    res = _run_cmd(["ip", "-4", "route", "get", str(target_ip)])
+    route_out = (res.stdout or "").strip()
+
+    failed = False
+    if res.returncode != 0:
+        log(f"ERROR: 'ip -4 route get {target_ip}' failed: {(res.stderr or '').strip()}")
+        failed = True
+    elif route_out.startswith("local "):
+        log(f"ERROR: route to {target_ip} is local (shadowed!): {route_out}")
+        failed = True
+    elif default_dev and f"dev {default_dev}" not in route_out.split():
+        # Fallback check for 'dev <default_dev>' substring in case of formatting variance.
+        if f"dev {default_dev}" not in route_out:
+            log(f"ERROR: route to {target_ip} does not use {default_dev}: {route_out}")
+            failed = True
+
+    if failed:
+        addrs = _run_cmd(["ip", "-4", "addr"]).stdout.strip()
+        routes = _run_cmd(["ip", "-4", "route"]).stdout.strip()
+        if addrs:
+            log(f"ip -4 addr:\n{addrs}")
+        if routes:
+            log(f"ip -4 route:\n{routes}")
+        return False
+
+    log(f"route invariant OK: {route_out}")
+    return True
+
+
+def cleanup_persisted_networks(policy_path: str) -> int:
+    policy = load_policy(policy_path)
+    protected_nets = _load_protected_nets(policy)
+
+    ls_res = _run_cmd(["docker", "network", "ls", "--format", "{{.ID}}"])
+    if ls_res.returncode != 0:
+        log(f"ERROR: docker network ls failed: {(ls_res.stderr or '').strip()}")
+        return 1
+
+    net_ids = [line.strip() for line in ls_res.stdout.splitlines() if line.strip()]
+    if net_ids:
+        insp_res = _run_cmd(["docker", "network", "inspect", *net_ids])
+        if insp_res.returncode != 0:
+            log(f"ERROR: docker network inspect failed: {(insp_res.stderr or '').strip()}")
+            return 1
+        try:
+            networks = json.loads(insp_res.stdout)
+        except json.JSONDecodeError as exc:
+            log(f"ERROR: invalid JSON from docker network inspect: {exc}")
+            return 1
+
+        for net in networks:
+            if not isinstance(net, dict):
+                continue
+            name = str(net.get("Name") or "")
+            net_id = str(net.get("Id") or "")
+            short_id = net_id[:12]
+            if name in ("host", "none"):
+                continue
+
+            ipam = net.get("IPAM")
+            ipam_cfg = ipam.get("Config") if isinstance(ipam, dict) else None
+            overlap = find_overlap(ipam_cfg, protected_nets)
+            if overlap is None:
+                continue
+
+            field, val, prot_cidr, reason = overlap
+            if name == "bridge":
+                log(
+                    f"ERROR: built-in bridge (docker0) ({field}={val}) overlaps "
+                    f"protected {prot_cidr} ({reason})"
+                )
+                continue
+
+            log(
+                f"WARN: removing persisted inner network '{name}' ({short_id}, "
+                f"{field}={val}) overlapping protected {prot_cidr} ({reason})"
+            )
+
+            attached: set[str] = set()
+            containers_map = net.get("Containers")
+            if isinstance(containers_map, dict):
+                attached.update(str(cid) for cid in containers_map.keys() if cid)
+
+            ps_res = _run_cmd(["docker", "ps", "-aq", "--filter", f"network={net_id}"])
+            if ps_res.returncode == 0:
+                for line in ps_res.stdout.splitlines():
+                    cid = line.strip()
+                    if cid:
+                        attached.add(cid)
+
+            for cid in sorted(attached):
+                log(f"WARN: disconnecting container {cid[:12]} from conflicting network '{name}'")
+                disc_res = _run_cmd(["docker", "network", "disconnect", "-f", net_id, cid])
+                if disc_res.returncode != 0:
+                    log(
+                        f"WARN: failed to disconnect {cid[:12]} from '{name}': "
+                        f"{(disc_res.stderr or '').strip()}"
+                    )
+
+            rm_res = _run_cmd(["docker", "network", "rm", net_id])
+            if rm_res.returncode != 0:
+                log(
+                    f"ERROR: failed to remove conflicting network '{name}' ({short_id}): "
+                    f"{(rm_res.stderr or '').strip()}"
+                )
+
+    return 0 if verify_route_invariant(policy) else 1
+
+
+def _cmd_plan(args: argparse.Namespace) -> int:
+    policy = discover_policy(dns_ip=args.dns, mirror_host=args.mirror_host)
+    bip, pools = compute_address_plan(policy["protected"])
+    policy["bip"] = bip
+    policy["pools"] = pools
+    write_json_atomic(args.policy, policy)
+
+    prot_summary = ", ".join(p["cidr"] for p in policy["protected"])
+    log(
+        f"plan: host_di={policy['host_di_ip'] or '<none>'} "
+        f"gw={policy['host_gw_ip'] or '<none>'} dev={policy['default_dev'] or '<none>'} "
+        f"bip={bip} pools={len(pools)}x/24 protected=[{prot_summary}]"
+    )
+
+    if args.emit_flags:
+        print(f"--bip={bip}")
+        for pool in pools:
+            print(f"--default-address-pool={pool}")
+    return 0
+
+
+def _cmd_serve(args: argparse.Namespace) -> int:
+    return serve_plugin(args.policy, args.socket, pid_file=args.pid_file)
+
+
+def _cmd_ping(args: argparse.Namespace) -> int:
+    return 0 if ping_plugin(args.socket) else 1
+
+
+def _cmd_cleanup(args: argparse.Namespace) -> int:
+    return cleanup_persisted_networks(args.policy)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="sandbox-netguard")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_plan = sub.add_parser("plan")
+    p_plan.add_argument("--policy", required=True)
+    p_plan.add_argument("--dns", default=None)
+    p_plan.add_argument("--mirror-host", default=None)
+    p_plan.add_argument("--emit-flags", action="store_true")
+    p_plan.set_defaults(func=_cmd_plan)
+
+    p_serve = sub.add_parser("serve")
+    p_serve.add_argument("--policy", required=True)
+    p_serve.add_argument("--socket", required=True)
+    p_serve.add_argument("--pid-file", default=None)
+    p_serve.set_defaults(func=_cmd_serve)
+
+    p_ping = sub.add_parser("ping")
+    p_ping.add_argument("--socket", required=True)
+    p_ping.set_defaults(func=_cmd_ping)
+
+    p_cleanup = sub.add_parser("cleanup")
+    p_cleanup.add_argument("--policy", required=True)
+    p_cleanup.set_defaults(func=_cmd_cleanup)
+
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    return int(args.func(args))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

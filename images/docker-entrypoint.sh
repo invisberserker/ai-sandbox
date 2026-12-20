@@ -44,7 +44,13 @@ log() { printf '[sandbox-init] %s\n' "$*" >&2; }
 if [ -z "${SANDBOX_NO_DOCKERD:-}" ]; then
   rm -f /var/run/docker.pid /var/run/docker.sock \
         /run/docker.pid /run/docker.sock \
-        /run/containerd/containerd.pid
+        /run/containerd/containerd.pid \
+        /run/docker/plugins/sandbox-netguard.sock \
+        /run/sandbox-netguard/policy.json \
+        /run/sandbox-netguard/serve.pid \
+        /run/sandbox-netguard/stopping
+  # Drop any leftover docker0 so a new --bip always takes effect cleanly.
+  ip link del docker0 2>/dev/null || true
 fi
 
 # --- 2. Build-cache directories (named volume at /var/cache/build-targets) ----
@@ -108,12 +114,65 @@ if [ -z "${SANDBOX_NO_DOCKERD:-}" ]; then
     log "using registry mirror http://${MIRROR_HOST}:5000"
   fi
 
+  NETGUARD_DIR="/run/sandbox-netguard"
+  NETGUARD_POLICY="${NETGUARD_DIR}/policy.json"
+  NETGUARD_SOCK="/run/docker/plugins/sandbox-netguard.sock"
+  NETGUARD_PID_FILE="${NETGUARD_DIR}/serve.pid"
+  NETGUARD_STOP_FILE="${NETGUARD_DIR}/stopping"
+  NETGUARD_LOG="/var/log/sandbox-netguard.log"
+  mkdir -p "${NETGUARD_DIR}" /run/docker/plugins
+
+  PLAN_ARGS=(--policy "${NETGUARD_POLICY}" --dns "${INNER_DNS}" --emit-flags)
+  if [ -n "${MIRROR_HOST:-}" ]; then
+    PLAN_ARGS+=(--mirror-host "${MIRROR_HOST}")
+  fi
+  mapfile -t NET_POOL_ARGS < <(/usr/local/bin/sandbox-netguard plan "${PLAN_ARGS[@]}")
+  if [ "${#NET_POOL_ARGS[@]}" -lt 2 ]; then
+    log "ERROR: sandbox-netguard plan failed to produce --bip and --default-address-pool flags"
+    exit 1
+  fi
+
+  # Supervise the AuthZ plugin (fail-closed if it disappears mid-request).
+  (
+    while [ ! -f "${NETGUARD_STOP_FILE}" ]; do
+      /usr/local/bin/sandbox-netguard serve \
+        --policy "${NETGUARD_POLICY}" \
+        --socket "${NETGUARD_SOCK}" \
+        --pid-file "${NETGUARD_PID_FILE}" \
+        >>"${NETGUARD_LOG}" 2>&1 || true
+      [ -f "${NETGUARD_STOP_FILE}" ] && break
+      sleep 0.2
+    done
+  ) &
+  NETGUARD_SUP_PID=$!
+
+  NETGUARD_READY=false
+  for _ in $(seq 1 50); do                 # up to 5s
+    if /usr/local/bin/sandbox-netguard ping --socket "${NETGUARD_SOCK}"; then
+      NETGUARD_READY=true
+      break
+    fi
+    if ! kill -0 "${NETGUARD_SUP_PID}" 2>/dev/null; then
+      log "ERROR: sandbox-netguard exited on startup. Log tail:"
+      tail -n 30 "${NETGUARD_LOG}" >&2 || true
+      exit 1
+    fi
+    sleep 0.1
+  done
+  if [ "${NETGUARD_READY}" != true ]; then
+    log "ERROR: timed out waiting for sandbox-netguard. Log tail:"
+    tail -n 30 "${NETGUARD_LOG}" >&2 || true
+    exit 1
+  fi
+
   log "starting inner dockerd (dns=${INNER_DNS})"
   dockerd \
     --host=unix:///var/run/docker.sock \
     --storage-driver=overlay2 \
     --dns="${INNER_DNS}" \
     --ip6tables=false \
+    --authorization-plugin=sandbox-netguard \
+    "${NET_POOL_ARGS[@]}" \
     "${MIRROR_ARGS[@]+"${MIRROR_ARGS[@]}"}" \
     >/var/log/dockerd.log 2>&1 &
   DOCKERD_PID=$!
@@ -139,6 +198,18 @@ if [ -z "${SANDBOX_NO_DOCKERD:-}" ]; then
     exit 1
   fi
   log "inner docker ready ($(docker --version 2>/dev/null || true))"
+
+  # Auto-heal persisted conflicting inner networks and assert outbound routing
+  # to host.docker.internal / host gateway before handing control to the session.
+  if ! /usr/local/bin/sandbox-netguard cleanup --policy "${NETGUARD_POLICY}"; then
+    log "ERROR: sandbox-netguard boot cleanup/route check failed — aborting startup"
+    kill -TERM "${DOCKERD_PID}" 2>/dev/null || true
+    wait "${DOCKERD_PID}" 2>/dev/null || true
+    touch "${NETGUARD_STOP_FILE}"
+    kill -TERM "${NETGUARD_SUP_PID}" 2>/dev/null || true
+    wait "${NETGUARD_SUP_PID}" 2>/dev/null || true
+    exit 1
+  fi
 else
   log "SANDBOX_NO_DOCKERD set — inner dockerd skipped; docker talks to the OUTER daemon"
 fi
@@ -180,8 +251,36 @@ shutdown() {
     kill -KILL "${DOCKERD_PID}" 2>/dev/null || true
     wait "${DOCKERD_PID}" 2>/dev/null || true
   fi
+  # Stop sandbox-netguard ONLY AFTER inner dockerd has exited so dockerd
+  # never hits a dead AuthZ socket during graceful teardown.
+  if [ -n "${NETGUARD_SUP_PID:-}" ]; then
+    touch "${NETGUARD_STOP_FILE}"
+    if [ -f "${NETGUARD_PID_FILE}" ]; then
+      NG_PID="$(cat "${NETGUARD_PID_FILE}" 2>/dev/null || true)"
+      if [ -n "${NG_PID}" ]; then
+        kill -TERM "${NG_PID}" 2>/dev/null || true
+      fi
+    fi
+    kill -TERM "${NETGUARD_SUP_PID}" 2>/dev/null || true
+    for _ in $(seq 1 30); do
+      kill -0 "${NETGUARD_SUP_PID}" 2>/dev/null || break
+      sleep 0.1
+    done
+    if [ -f "${NETGUARD_PID_FILE}" ]; then
+      NG_PID="$(cat "${NETGUARD_PID_FILE}" 2>/dev/null || true)"
+      if [ -n "${NG_PID}" ]; then
+        kill -KILL "${NG_PID}" 2>/dev/null || true
+      fi
+    fi
+    kill -KILL "${NETGUARD_SUP_PID}" 2>/dev/null || true
+    wait "${NETGUARD_SUP_PID}" 2>/dev/null || true
+    rm -f "${NETGUARD_SOCK}"
+  fi
   if [ "${SANDBOX_DEBUG:-}" = "1" ]; then
     log "dockerd log tail:"; tail -n 20 /var/log/dockerd.log >&2 || true
+    if [ -f /var/log/sandbox-netguard.log ]; then
+      log "sandbox-netguard log tail:"; tail -n 20 /var/log/sandbox-netguard.log >&2 || true
+    fi
   fi
 }
 trap shutdown TERM INT

@@ -371,6 +371,44 @@ if image_exists ai-opencode:latest; then
     bad "sysbox sandbox boot (details below)"
     printf '%s\n' "$OUT" | sed 's/^/      /'
   fi
+
+  # Guard 3a boot-cleanup persistence test: plant a network on a throwaway
+  # volume while host.docker.internal points elsewhere, then reboot with
+  # host.docker.internal pointing into that network's subnet and confirm
+  # sandbox-netguard removes the persisted network and keeps routing non-local.
+  NG_VOL="verify-netguard-vol-$$"
+  docker volume rm -f "$NG_VOL" >/dev/null 2>&1 || true
+  if docker volume create "$NG_VOL" >/dev/null 2>&1; then
+    PLANT_OUT="$(docker run --rm --runtime=sysbox-runc \
+      --add-host host.docker.internal:10.254.98.1 \
+      -v "${NG_VOL}:/var/lib/docker" \
+      ai-opencode:latest bash -lc 'docker network create --subnet 10.254.99.0/24 poison-net >/dev/null' 2>&1)"
+    PLANT_RC=$?
+    if [ $PLANT_RC -eq 0 ]; then
+      HEAL_OUT="$(docker run --rm --runtime=sysbox-runc \
+        --add-host host.docker.internal:10.254.99.1 \
+        -v "${NG_VOL}:/var/lib/docker" \
+        ai-opencode:latest bash -lc '
+          set -e
+          ! docker network inspect poison-net >/dev/null 2>&1
+          r="$(ip -4 route get 10.254.99.1)"
+          case "$r" in local\ *) exit 1 ;; esac
+        ' 2>&1)"
+      HEAL_RC=$?
+      if [ $HEAL_RC -eq 0 ]; then
+        ok "sysbox netguard: boot cleanup removes persisted conflicting network"
+      else
+        bad "sysbox netguard: boot cleanup removes persisted conflicting network"
+        printf '%s\n' "$HEAL_OUT" | sed 's/^/      /'
+      fi
+    else
+      bad "sysbox netguard: failed to plant persisted test network"
+      printf '%s\n' "$PLANT_OUT" | sed 's/^/      /'
+    fi
+    docker volume rm -f "$NG_VOL" >/dev/null 2>&1 || true
+  else
+    bad "sysbox netguard: failed to create throwaway volume $NG_VOL"
+  fi
 else
   bad "sandbox semantics skipped — ai-opencode:latest missing"
 fi
@@ -638,6 +676,123 @@ else
       bad "conc: in-window relay claim NOT refused (3531 sits inside the 3530-3539 window)"
     else
       ok "conc: in-window relay claim refused loudly (port already allocated)"
+    fi
+
+    # Guard 1: auto-allocation & route invariant check inside the smoke sandbox.
+    NG_AUTO_OUT="$(docker exec "$cid" python3 -c '
+import ipaddress, json, socket, subprocess, sys
+
+host_di = ipaddress.ip_address(socket.gethostbyname("host.docker.internal"))
+host_di_net = ipaddress.ip_network(f"{host_di}/32")
+
+r = subprocess.run(["ip", "-4", "route", "get", str(host_di)], text=True, capture_output=True, check=True).stdout.strip()
+if r.startswith("local ") or "dev eth0" not in r:
+    sys.exit(f"bad route for host.docker.internal ({host_di}): {r}")
+
+eth0_out = subprocess.run(["ip", "-4", "-o", "addr", "show", "dev", "eth0"], text=True, capture_output=True, check=True).stdout
+eth0_nets = []
+for line in eth0_out.splitlines():
+    toks = line.split()
+    if "inet" in toks:
+        eth0_nets.append(ipaddress.ip_network(toks[toks.index("inet") + 1], strict=False))
+
+def check_net_safe(name):
+    out = subprocess.run(["docker", "network", "inspect", name], text=True, capture_output=True, check=True).stdout
+    data = json.loads(out)[0]
+    for cfg in (data.get("IPAM") or {}).get("Config") or []:
+        sub = cfg.get("Subnet")
+        if not sub:
+            continue
+        net = ipaddress.ip_network(sub, strict=False)
+        if net.version != 4:
+            continue
+        if net.overlaps(host_di_net):
+            sys.exit(f"network {name} ({net}) overlaps host.docker.internal ({host_di})")
+        for e in eth0_nets:
+            if name != "bridge" and net.overlaps(e):
+                sys.exit(f"network {name} ({net}) overlaps eth0 ({e})")
+            elif name == "bridge" and net.overlaps(e):
+                sys.exit(f"inner bridge ({net}) overlaps eth0 ({e})")
+
+check_net_safe("bridge")
+created = []
+try:
+    for i in range(1, 5):
+        n = f"verify-ng-{i}"
+        subprocess.run(["docker", "network", "create", n], text=True, capture_output=True, check=True)
+        created.append(n)
+        check_net_safe(n)
+    code = subprocess.run(["curl", "-s", "-o", "/dev/null", "-w", "%{http_code}", "--max-time", "5", "http://host.docker.internal:4000/"], text=True, capture_output=True).stdout.strip()
+    if code != "403":
+        sys.exit(f"gateway returned {code!r}, want 403")
+finally:
+    for n in created:
+        subprocess.run(["docker", "network", "rm", n], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+' 2>&1)"
+    if [ $? -eq 0 ]; then
+      ok "conc: netguard Guard 1 (route invariant, safe docker0 + 4 auto networks, gateway 403)"
+    else
+      bad "conc: netguard Guard 1 (auto-allocation / route invariant)"
+      printf '%s\n' "$NG_AUTO_OUT" | sed 's/^/      /'
+    fi
+
+    # Guard 2: explicit subnet admission control (reject /16 and /24 covering
+    # host.docker.internal, allow a non-overlapping /24 inside the same /16).
+    NG_ADM_OUT="$(docker exec "$cid" python3 -c '
+import ipaddress, socket, subprocess, sys
+
+host_di = ipaddress.ip_address(socket.gethostbyname("host.docker.internal"))
+octets = str(host_di).split(".")
+slash16 = f"{octets[0]}.{octets[1]}.0.0/16"
+slash24 = f"{octets[0]}.{octets[1]}.{octets[2]}.0/24"
+
+eth0_out = subprocess.run(["ip", "-4", "-o", "addr", "show", "dev", "eth0"], text=True, capture_output=True, check=True).stdout
+eth0_nets = []
+for line in eth0_out.splitlines():
+    toks = line.split()
+    if "inet" in toks:
+        eth0_nets.append(ipaddress.ip_network(toks[toks.index("inet") + 1], strict=False))
+
+safe24 = None
+for cand_oct in (250, 251, 252, 253, 240):
+    if str(cand_oct) == octets[2]:
+        continue
+    cand = ipaddress.ip_network(f"{octets[0]}.{octets[1]}.{cand_oct}.0/24")
+    if not any(cand.overlaps(e) for e in eth0_nets):
+        safe24 = str(cand)
+        break
+if not safe24:
+    sys.exit("could not pick safe /24 inside same /16")
+
+for name, sub in (("verify-ng-bad16", slash16), ("verify-ng-bad24", slash24)):
+    res = subprocess.run(["docker", "network", "create", "--subnet", sub, name], text=True, capture_output=True)
+    if res.returncode == 0:
+        subprocess.run(["docker", "network", "rm", name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        sys.exit(f"expected netguard to reject {sub}, but create succeeded")
+    if "netguard" not in (res.stderr + res.stdout):
+        sys.exit(f"expected netguard message rejecting {sub}, got: {(res.stderr + res.stdout).strip()}")
+
+ok_name = "verify-ng-ok"
+subprocess.run(["docker", "network", "rm", ok_name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+try:
+    res = subprocess.run(["docker", "network", "create", "--subnet", safe24, ok_name], text=True, capture_output=True)
+    if res.returncode != 0:
+        sys.exit(f"expected safe same-/16 subnet {safe24} to be allowed, got: {(res.stderr + res.stdout).strip()}")
+finally:
+    subprocess.run(["docker", "network", "rm", ok_name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+r = subprocess.run(["ip", "-4", "route", "get", str(host_di)], text=True, capture_output=True, check=True).stdout.strip()
+if r.startswith("local ") or "dev eth0" not in r:
+    sys.exit(f"route corrupted after admission tests: {r}")
+code = subprocess.run(["curl", "-s", "-o", "/dev/null", "-w", "%{http_code}", "--max-time", "5", "http://host.docker.internal:4000/"], text=True, capture_output=True).stdout.strip()
+if code != "403":
+    sys.exit(f"gateway returned {code!r} after admission tests, want 403")
+' 2>&1)"
+    if [ $? -eq 0 ]; then
+      ok "conc: netguard Guard 2 (rejects /16 & /24 overlaps, allows safe same-/16 /24)"
+    else
+      bad "conc: netguard Guard 2 (explicit subnet admission control)"
+      printf '%s\n' "$NG_ADM_OUT" | sed 's/^/      /'
     fi
   else
     bad "conc: expose relay — opencode container missing"
