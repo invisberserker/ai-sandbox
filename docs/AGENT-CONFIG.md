@@ -440,8 +440,18 @@ profile patch: purge it (`box purge <project>-dsh`) or hand-edit the patch
 to pick the route up — and a profile from before the key-name cleanup names
 `OPENCODE_GO_API_KEY`, so change that to `OPENCODE_API_KEY` too.
 
-The workspace directory to select in the DSH UI is `/workspace`, the
-project directory on the Mac bind-mounted into the sandbox.
+A fresh DSH Web UI starts with `/workspace` listed and active under the title
+`workspace`. DSH has no config field for an exact default path or title: its
+first-use `workspace-controller` derives
+`<documentsDirectory>/deepseek-harness/default-workspace` (which also displays
+as “Default workspace”). Instead, `dsh-web` runs `dsh-seed-workspace` on a
+fresh `dsh-home` volume to create `/root/.dsh/storages/workspace.json` with
+`/workspace` registered and titled `workspace` as the default Workspace,
+using a freshly generated UUID and current boot timestamps. On first browser
+start DSH reuses that record, so no folder-picker step is needed.
+
+A project whose `dsh-home` volume was seeded before this change keeps its old
+workspace storage: purge it (`box purge <project>-dsh`) to re-seed.
 
 ### Telemetry
 
@@ -553,6 +563,15 @@ rule as the other catalog routes.
   `~/.local/share/opencode` — all on the standard home-config/home-local
   volumes, no flavor-specific volume. Re-seed the baked config by
   removing the flavor's `home-config` volume (`box purge` wipes it).
+- Default project: a fresh `home-config` volume is seeded with
+  `~/.config/openchamber/settings.json` registering and activating
+  `/workspace`, so the project is available without adding it by hand.
+  OpenChamber has no CLI/env default-path flag; it persists projects in that
+  file (`projects`, `activeProjectId`, `lastDirectory`). Its new-session draft
+  target is browser-local and defaults to the projectless “Chat” mode, so
+  select the `workspace` project once in the UI. An existing `home-config`
+  volume from before this change keeps its old settings — purge it
+  (`box purge <project>-ch`) to re-seed, or add `/workspace` once in the UI.
 - Telemetry: like every flavor, `DO_NOT_TRACK=1` is baked into the
   compose environment — OpenChamber's documented opt-out for its
   anonymous usage reports and update checks.

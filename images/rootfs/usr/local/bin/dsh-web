@@ -54,6 +54,12 @@ fi
 printf '[dsh-web] listening on %s:%s, public %s\n' \
   "${HOST}" "${CONTAINER_PORT}" "${PUBLIC_URL}" >&2
 
+# DSH's first-use workspace record needs a UUID and timestamps. Seed a fresh
+# dsh-home volume here with /workspace titled "workspace" (DSH's default-path
+# config can only produce the fixed default-workspace title; see
+# docs/AGENT-CONFIG.md). Existing volumes keep their own workspace state.
+dsh-seed-workspace
+
 exec dsh --profile web \
   --no-open \
   --host "${HOST}" \

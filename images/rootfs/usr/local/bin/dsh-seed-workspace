@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# =============================================================================
+# dsh-seed-workspace — seed DSH's first-use workspace registry on a fresh volume
+# =============================================================================
+# DSH's workspace record requires a UUID id and ISO-8601 createdAt/updatedAt
+# strings. Deriving them at container start (only when workspace.json is
+# absent) keeps fresh sandboxes from sharing one hardcoded id/timestamp and
+# avoids writing a baked timestamp into the image. Existing volumes are left
+# untouched, so later UI edits and deletions persist.
+# =============================================================================
+set -euo pipefail
+
+DSH_HOME="${DSH_HOME:-/root/.dsh}"
+WORKSPACE_FILE="$DSH_HOME/storages/workspace.json"
+
+[ -e "$WORKSPACE_FILE" ] && exit 0
+
+node - "$WORKSPACE_FILE" <<'NODE'
+const fs = require('node:fs')
+const path = require('node:path')
+const { randomUUID } = require('node:crypto')
+
+const file = process.argv[2]
+fs.mkdirSync(path.dirname(file), { recursive: true })
+
+const id = randomUUID()
+const now = new Date().toISOString()
+const state = {
+  unit: { name: 'workspace', version: 2 },
+  global: {
+    initialized: true,
+    workspaceIds: [id],
+    archivedSessionIds: [],
+    pinnedSessionIds: [],
+    defaultWorkspaceId: id,
+  },
+  tables: {
+    workspaces: {
+      [id]: {
+        path: '/workspace',
+        title: 'workspace',
+        sessionIds: [],
+        createdAt: now,
+        updatedAt: now,
+      },
+    },
+  },
+}
+
+try {
+  fs.writeFileSync(file, JSON.stringify(state, null, 2) + '\n', { flag: 'wx', mode: 0o644 })
+} catch (error) {
+  if (!error || error.code !== 'EEXIST') throw error
+}
+NODE

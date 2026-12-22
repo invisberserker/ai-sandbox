@@ -37,10 +37,11 @@
 #     2. EXCEPT: when a named volume is FIRST mounted over a path, Docker
 #        seeds it with the image's content at that path. We exploit this
 #        deliberately for the opencode config (/root/.config/opencode/),
-#        the DeepSeek Harness profile (/root/.dsh/profiles/web/), and the
-#        pi agent config (/root/.pi/agent/) so fresh projects start with
-#        gateway-wired defaults, while the volume keeps whatever the user
-#        edits afterwards.
+#        OpenChamber's default-project settings
+#        (/root/.config/openchamber/settings.json), the DeepSeek Harness
+#        profile/workspace registry (/root/.dsh/), and the pi agent config
+#        (/root/.pi/agent/) so fresh projects start with gateway-wired
+#        defaults, while the volume keeps whatever the user edits afterwards.
 #
 # All version pins live in docker-bake.hcl — the single source of truth.
 # That includes the base image ref: bake passes UBUNTU_IMAGE (digest-pinned
@@ -373,6 +374,7 @@ RUN set -eux; \
     done; \
     test "$found" = 1
 COPY rootfs/root/.dsh/profiles/web/cordis.patch.yml /root/.dsh/profiles/web/cordis.patch.yml
+COPY --chmod=0755 rootfs/usr/local/bin/dsh-seed-workspace /usr/local/bin/dsh-seed-workspace
 COPY --chmod=0755 rootfs/usr/local/bin/dsh-web /usr/local/bin/dsh-web
 # The entrypoint still supervises the inner dockerd; this CMD runs DSH as
 # the session process. `just attach`/`docker compose exec agent bash` gives
@@ -419,6 +421,10 @@ RUN set -eux; \
     node -e 'const pty = require(require("node:path").join(process.argv[1], "@openchamber/web", "node_modules", "node-pty")); if (typeof pty.spawn !== "function") { process.exit(1) }' "$(npm root -g)"; \
     openchamber --version
 COPY rootfs/root/.config/opencode/opencode.json /root/.config/opencode/opencode.json
+# Seed OpenChamber's default project: a fresh home-config volume gets
+# settings.json with /workspace registered and active, so the UI opens on the
+# bind-mounted project instead of asking for a directory to add.
+COPY rootfs/root/.config/openchamber/settings.json /root/.config/openchamber/settings.json
 COPY --chmod=0755 rootfs/usr/local/bin/chamber-web /usr/local/bin/chamber-web
 # The entrypoint still supervises the inner dockerd; this CMD runs the
 # OpenChamber web workspace as the session process. `just attach`/`docker

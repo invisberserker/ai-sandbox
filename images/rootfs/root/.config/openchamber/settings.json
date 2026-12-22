@@ -1,0 +1,15 @@
+{
+  "homeDirectory": "/root",
+  "lastDirectory": "/workspace",
+  "projects": [
+    {
+      "id": "path_L3dvcmtzcGFjZQ",
+      "path": "/workspace",
+      "label": "workspace",
+      "addedAt": 0,
+      "lastOpenedAt": 0,
+      "labelSource": "auto"
+    }
+  ],
+  "activeProjectId": "path_L3dvcmtzcGFjZQ"
+}

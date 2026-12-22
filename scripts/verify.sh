@@ -218,6 +218,32 @@ if image_exists ai-deepseek:latest; then
   else
     bad "ai-deepseek : opencode-go gateway routing / session-log pin (Dockerfile rewrite / baked profile)"
   fi
+  # Fresh DSH Web UI must start with /workspace registered as its default
+  # Workspace under the label "workspace", seeded at boot with fresh UUID/timestamps.
+  if docker run --rm --entrypoint bash ai-deepseek:latest -c '
+       set -e
+       tmp="$(mktemp -d)"
+       DSH_HOME="$tmp" dsh-seed-workspace
+       node -e "
+         const fs = require(\"node:fs\");
+         const j = JSON.parse(fs.readFileSync(process.argv[1], \"utf8\"));
+         const id = j.global.defaultWorkspaceId;
+         const w = id && j.tables.workspaces[id];
+         if (j.unit.name !== \"workspace\" || j.unit.version !== 2) process.exit(1);
+         if (!j.global.initialized || !id || j.global.workspaceIds[0] !== id) process.exit(1);
+         if (!w || w.path !== \"/workspace\" || w.title !== \"workspace\" || !Array.isArray(w.sessionIds)) process.exit(1);
+         if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(id)) process.exit(1);
+         const created = Date.parse(w.createdAt), updated = Date.parse(w.updatedAt);
+         if (!Number.isFinite(created) || !Number.isFinite(updated) || Math.abs(Date.now() - created) > 60000) process.exit(1);
+       " "$tmp/storages/workspace.json"
+       before="$(cat "$tmp/storages/workspace.json")"
+       DSH_HOME="$tmp" dsh-seed-workspace
+       [ "$before" = "$(cat "$tmp/storages/workspace.json")" ]
+     ' >/dev/null 2>&1; then
+    ok "ai-deepseek : /workspace seeded at boot as default DSH workspace"
+  else
+    bad "ai-deepseek : default DSH workspace storage"
+  fi
 fi
 if image_exists ai-chamber:latest; then
   # The chamber flavor must seed the home-config volume with the SAME
@@ -241,6 +267,20 @@ if image_exists ai-chamber:latest; then
     ok "ai-chamber : baked config gateway-wired, phantoms disabled"
   else
     bad "ai-chamber : baked config (gateway wiring / disabled_providers)"
+  fi
+  # Fresh OpenChamber UI must open on /workspace as the active project.
+  if docker run --rm --entrypoint bash ai-chamber:latest -c '
+       node -e "
+         const fs = require(\"node:fs\");
+         const s = JSON.parse(fs.readFileSync(\"/root/.config/openchamber/settings.json\", \"utf8\"));
+         const p = (s.projects || []).find(p => p.path === \"/workspace\");
+         if (!p || s.activeProjectId !== p.id || s.lastDirectory !== \"/workspace\") process.exit(1);
+         if (p.id !== \"path_L3dvcmtzcGFjZQ\") process.exit(1);
+       "
+     ' >/dev/null 2>&1; then
+    ok "ai-chamber : /workspace seeded as active OpenChamber project"
+  else
+    bad "ai-chamber : default OpenChamber project settings"
   fi
 fi
 if image_exists ai-pi:latest; then
