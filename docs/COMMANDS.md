@@ -58,7 +58,7 @@ never inferred. When no flavor suffix is given:
 
 | Command | What it does |
 | --- | --- |
-| `box ls [--stats] [vm]` | Tree of `~/ai-projects`: non-default posture badges (`[default:… git-push ports:… tag:… no-oc no-ds hooks-rw unmasked]`), used flavors (`● up`, `◐ shell`, `○ stopped`), Web UI URLs, relays, shared items, legacy/stale configs. `--stats` adds live CPU/RAM, volume sizes, and VM disk in one roundtrip. |
+| `box ls [--stats] [vm]` | Tree of `~/ai-projects`: non-default posture badges (`[default:… git-push ports:… tag:… no-opencode-go no-deepseek hooks-rw unmasked]`, wrapped under the project when they exceed terminal width), used flavors shown explicitly (`opencode`, `deepseek`, `chamber`, `pi`, `clean`; `● up`, `◐ shell`, `○ stopped`), Web UI URLs, relays, shared items, legacy/stale configs. `--stats` adds live CPU/RAM, volume sizes, and VM disk in one roundtrip. |
 | `box new <name>` | Scaffold `~/ai-projects/<name>` and `~/.config/ai-sandbox-projects/<name>/.sandbox.env` (migrates legacy in-workspace `.sandbox.env`/`.ai.env` and generates per-project phantom tokens). |
 | `box shell [name\|-flavor] [vm]` | One-off ephemeral container (removed at exit; volumes persist). Uses `DEFAULT_FLAVOR` when flavor is omitted. Takes an auto APFS snapshot first (`SANDBOX_SNAPSHOT=0` opts out). Refused while any container of that flavor holds `inner-docker-data`. |
 | `box up [name\|-flavor] [vm]` | Start persistent background sandbox (live TUI, tmux, dev servers survive across days). Uses `DEFAULT_FLAVOR` when flavor is omitted; takes an auto APFS snapshot when starting fresh; syncs Caddy routes for `-dsh`/`-ch`. |

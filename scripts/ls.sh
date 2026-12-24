@@ -93,6 +93,8 @@ fi
 case "$cols" in ''|*[!0-9]*) cols=80 ;; esac
 if [ "$cols" -lt 30 ]; then cols=30; fi
 
+# Display-column grid for the tree: flavor labels start at 7, state glyphs and
+# child content at 20, hint/command text at 33. Keep the row formats in sync.
 note_row() { # <cbar> <message> <command>
     local cbar="$1" msg="$2" cmd="$3" pad
     pad=$(( 29 - ${#msg} ))
@@ -106,7 +108,18 @@ env_value() {
       | sed 's/[[:space:]]*#.*$//; s/^[[:space:]]*//; s/[[:space:]]*$//'
 }
 
-posture_badges() { # <cfg_file> -> echoes compact badges if any non-default settings
+flavor_label() { # <suffix-or-name> -> explicit harness name shown in the tree
+    case "${1#-}" in
+        oc|opencode)      printf 'opencode' ;;
+        dsh|deepseek)     printf 'deepseek' ;;
+        ch|chamber)       printf 'chamber' ;;
+        pi)               printf 'pi' ;;
+        clean|whiteboard) printf 'clean' ;;
+        *)                printf '%s' "${1#-}" ;;
+    esac
+}
+
+posture_badges() { # <cfg_file> -> echoes token list if any non-default settings
     local cf="$1"
     local -a b=()
     [ -f "$cf" ] || return 0
@@ -114,7 +127,7 @@ posture_badges() { # <cfg_file> -> echoes compact badges if any non-default sett
     local gp ports pstart pend tag oc ds pgm mask df
     df="$(env_value "$cf" DEFAULT_FLAVOR)"
     if [ -n "${df:-}" ]; then
-        b+=("default:${df#-}")
+        b+=("default:$(flavor_label "$df")")
     fi
 
     gp="$(env_value "$cf" SANDBOX_ALLOW_GIT_PUSH)"
@@ -137,10 +150,10 @@ posture_badges() { # <cfg_file> -> echoes compact badges if any non-default sett
     [ -n "${tag:-}" ] && b+=("tag:${tag}")
 
     oc="$(env_value "$cf" ALLOW_OPENCODE_GO)"
-    [ "${oc:-1}" = "0" ] && b+=("no-oc")
+    [ "${oc:-1}" = "0" ] && b+=("no-opencode-go")
 
     ds="$(env_value "$cf" ALLOW_DEEPSEEK)"
-    [ "${ds:-1}" = "0" ] && b+=("no-ds")
+    [ "${ds:-1}" = "0" ] && b+=("no-deepseek")
 
     pgm="$(env_value "$cf" SANDBOX_PROTECT_GIT_META)"
     [ "${pgm:-1}" = "0" ] && b+=("hooks-rw")
@@ -151,7 +164,8 @@ posture_badges() { # <cfg_file> -> echoes compact badges if any non-default sett
     fi
 
     if [ "${#b[@]}" -gt 0 ]; then
-        printf '[%s]' "$(IFS=' '; echo "${b[*]}")"
+        local IFS=' '
+        printf '%s' "${b[*]}"
     fi
     return 0
 }
@@ -327,13 +341,48 @@ while IFS= read -r d; do
     cfg_file="$cfg_root/$name/.sandbox.env"
     if [ "$d" = "$last" ]; then g1="└─"; cbar="   "; else g1="├─"; cbar="│  "; fi
     mark=""
-    [ "$d" = "$repo_dir" ] && mark="  ${dc}(this repo)${rc}"
-    badges=""
-    if [ -f "$cfg_file" ]; then
-        badges="$(posture_badges "$cfg_file")"
-        [ -n "$badges" ] && badges="  ${yc}${badges}${rc}"
+    mark_len=0
+    if [ "$d" = "$repo_dir" ]; then
+        mark="  ${dc}(this repo)${rc}"
+        mark_len=13
     fi
-    printf '%s %s%s%s\n' "${dc}${g1}${rc}" "${bold}${name}${rc}" "$mark" "$badges"
+    badge_tokens=""
+    if [ -f "$cfg_file" ]; then
+        badge_tokens="$(posture_badges "$cfg_file")"
+    fi
+    # Keep badges inline when they fit; otherwise wrap them under the project.
+    badge_text=""
+    badge_inline=""
+    badge_wrap=0
+    if [ -n "$badge_tokens" ]; then
+        badge_text="[${badge_tokens}]"
+        if [ $(( 3 + ${#name} + mark_len + 2 + ${#badge_text} )) -le "$cols" ]; then
+            badge_inline="  ${yc}${badge_text}${rc}"
+        else
+            badge_wrap=1
+        fi
+    fi
+    printf '%s %s%s%s\n' "${dc}${g1}${rc}" "${bold}${name}${rc}" "$mark" "$badge_inline"
+    if [ "$badge_wrap" = 1 ]; then
+        bprefix="${dc}${cbar}${rc}${yc}["
+        bcont="${dc}${cbar}${rc} ${yc}"
+        max=$(( cols - 5 ))
+        bline=""
+        for tok in $badge_tokens; do
+            if [ -z "$bline" ]; then
+                bline="$tok"
+            elif [ $(( ${#bline} + 1 + ${#tok} )) -le "$max" ]; then
+                bline="${bline} ${tok}"
+            else
+                printf '%s%s%s\n' "$bprefix" "$bline" "$rc"
+                bprefix="$bcont"
+                bline="$tok"
+            fi
+        done
+        if [ -n "$bline" ]; then
+            printf '%s%s]%s\n' "$bprefix" "$bline" "$rc"
+        fi
+    fi
     if [ ! -f "$cfg_file" ]; then
         if [ -f "$d/.sandbox.env" ]; then
             note_row "$cbar" "legacy config" "box new ${name}"
@@ -356,13 +405,7 @@ while IFS= read -r d; do
 
     used=0
     for f in "-oc" "-dsh" "-ch" "-pi" "-clean"; do
-        case "$f" in
-            "-oc")    label="oc" ;;
-            "-dsh")   label="dsh" ;;
-            "-ch")    label="ch" ;;
-            "-pi")    label="pi" ;;
-            *)        label="clean" ;;
-        esac
+        label="$(flavor_label "$f")"
         fname="${name}${f}"
         if ! have "$volumes" "${fname}_inner-docker-data"; then continue; fi
         used=1
@@ -446,15 +489,15 @@ while IFS= read -r d; do
     done
     if [ "$used" = 0 ]; then
         if [ -n "$shared_items" ]; then
-            printf '%s%s%s   %s\n' "${dc}${cbar}├─${rc}" "${dc}no sandboxes yet${rc}" "$(printf '%*s' 13 '')" "box up ${name}"
+            printf '%s %s          %s\n' "${dc}${cbar}├─${rc}" "${dc}no sandboxes yet${rc}" "box up ${name}"
         else
             note_row "$cbar" "no sandboxes yet" "box up ${name}"
         fi
     fi
     if [ -n "$shared_items" ]; then
-        sprefix="${dc}${cbar}└─${rc} ${dc}shared${rc}    "
-        scont="${dc}${cbar}${rc}            "
-        max=$(( cols - 13 ))
+        sprefix="${dc}${cbar}└─${rc} ${dc}shared${rc}       "
+        scont="${dc}${cbar}${rc} ${indent15}"
+        max=$(( cols - 19 ))
         sline=""
         for tok in $shared_items; do
             if [ -z "$sline" ]; then
